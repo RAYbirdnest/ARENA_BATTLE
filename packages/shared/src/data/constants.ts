@@ -27,10 +27,10 @@ export const MATCH_RULES = {
   // [초안] 골드 · 페이즈 시간
   ROUND_INCOME_GOLD: 300,
   ROUND_WIN_GOLD: 100,
-  PREP_MS_FIRST: 30000,
-  PREP_MS: 25000,
+  PREP_MS_FIRST: 25000,
+  PREP_MS: 16000,              // 한 판 5~7분 목표에 맞춰 단축 (분석: 25초면 최대 약 10분)
   COMBAT_MAX_MS: 52000,
-  RESULT_MS: 4000,
+  RESULT_MS: 3000,
   /** 영혼 잔상이 링 시뮬레이션에서 쓰는 슬롯 번호 */
   ECHO_SLOT: 99,
 } as const;
@@ -43,7 +43,7 @@ export const COMBAT_RULES = {
   MAX_TENACITY: 0.60,
   AUTO_ATTACK_SLOW_PCT: 0.30,        // 하위 호환용 기본 감속치
   AUTO_ATTACK_SLOW_MELEE_PCT: 0.15,  // 근접 평타 후 감속
-  AUTO_ATTACK_SLOW_RANGED_PCT: 0.42, // 원거리 평타 후 감속
+  AUTO_ATTACK_SLOW_RANGED_PCT: 0.28, // 원거리 평타 후 감속 (가이드 42% → 밸런스 분석 후 28%)
   AUTO_ATTACK_SLOW_SEC: 0.20,
   HOMING_LOCKOFF_DIST_PX: 75,        // 근접 유도 해제 거리
   HOMING_MAX_DURATION_SEC: 0.14,     // 유도 최대 유지 시간

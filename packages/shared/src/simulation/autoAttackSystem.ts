@@ -233,8 +233,9 @@ function projectileStep(ctx: SimContext, p: RingProjectile): boolean {
     if (!p.pierce) return false;
   }
 
-  // 적 소환수 (평타 · 스킬 모두)
-  for (const e of ctx.state.entities.list) {
+  // 적 소환수: 상대 유닛을 노리고 쏜 평타는 소환수에 막히지 않는다 (몸으로 막기 과다 방지)
+  const aimedAtUnit = p.kind === 'AUTO' && p.homingTargetSlot !== null;
+  for (const e of aimedAtUnit ? [] : ctx.state.entities.list) {
     if ((e.type === 'SKELETON' || e.type === 'DEATH_KNIGHT') && e.ownerSlot !== p.ownerSlot && e.hp > 0) {
       if (dist(p.x, p.y, e.x, e.y) <= p.radiusPx + UNIT_R) {
         damageMinion(ctx, p.ownerSlot, e, p.damage);

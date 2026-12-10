@@ -101,7 +101,7 @@ export const RANGED_DASH: RangedDashDef = {
   type: 'RANGED',
   distancePx: 90,
   invulnSec: 0.24,
-  cooldownSec: 6.0,
+  cooldownSec: 5.0, // 가이드 6초 → 원거리 기동 보완으로 5초
   resetsAutoAttack: true,
 };
 
@@ -159,7 +159,7 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '단단한 체력과 정면 방어로 버티며 거리를 좁히는 근접 탱커 (안정형)',
     tags: ['MELEE', 'DEFENSE', 'CONTROL', 'MOVE'],
     baseStats: {
-      maxHp: 1100, ad: 60, ap: 0, armor: 34, mr: 26, // [초안]
+      maxHp: 960, ad: 58, ap: 0, armor: 28, mr: 24, // [초안] 기본 3직업 예산 맞춤
       atkSpd: 0.95,                                  // [초안]
       moveSpd: 166,
       attackRange: 56,
@@ -176,8 +176,8 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '스킬과 평타를 엮어 직접 피해를 넣고 장판으로 공간을 장악하는 마법 딜러 (직접 딜형)',
     tags: ['RANGED', 'ZONE', 'CONTROL', 'PROJECTILE'],
     baseStats: {
-      maxHp: 800, ad: 24, ap: 62, armor: 18, mr: 30, // [초안]
-      atkSpd: 0.8,                                   // [초안]
+      maxHp: 930, ad: 24, ap: 86, armor: 22, mr: 30, // [초안] 원거리는 기동이 느린 만큼 화력 예산을 더 줌
+      atkSpd: 0.85,                                  // [초안]
       moveSpd: 150,
       attackRange: 300,                              // [초안]
       primaryAdaptive: 'AP',
@@ -196,7 +196,7 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '같은 대상을 계속 쏠수록 빨라지는 긴 사거리 지속 딜러 (견제형)',
     tags: ['RANGED', 'PROJECTILE', 'MULTIHIT', 'EXECUTE'],
     baseStats: {
-      maxHp: 840, ad: 58, ap: 0, armor: 20, mr: 22, // [초안]
+      maxHp: 930, ad: 78, ap: 0, armor: 24, mr: 22, // [초안] 원거리는 기동이 느린 만큼 화력 예산을 더 줌
       atkSpd: 1.0,                                  // [초안]
       moveSpd: 154,
       attackRange: 330,                             // [초안]
@@ -217,7 +217,7 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '체력을 내주고 화력을 얻는 고위험 근접 딜러 — 맞을수록 빨라지고 흡혈로 버틴다 (도박형)',
     tags: ['MELEE', 'VAMP', 'MULTIHIT', 'EXECUTE'],
     baseStats: {
-      maxHp: 1080, ad: 62, ap: 0, armor: 28, mr: 22, // [초안] 전사보다 낮은 대신 피의 광기로 보충
+      maxHp: 980, ad: 58, ap: 0, armor: 24, mr: 22, // [초안] 전사보다 낮은 대신 피의 광기로 보충
       atkSpd: 0.95,                                  // [초안]
       moveSpd: 170,
       attackRange: 60,
@@ -256,7 +256,7 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '분신 · 은신으로 등 뒤를 노려 한 번에 몰아치는 암살자 — 실패하면 버티기 어렵다 (순간 폭발형)',
     tags: ['MELEE', 'STEALTH', 'MOVE', 'EXECUTE'],
     baseStats: {
-      maxHp: 820, ad: 60, ap: 0, armor: 20, mr: 22, // [초안] 궁수와 같은 예산, 배후 습격으로 폭발력
+      maxHp: 840, ad: 58, ap: 0, armor: 22, mr: 22, // [초안] 궁수 이하 예산, 배후 습격으로 폭발력
       atkSpd: 1.0,                                  // [초안]
       moveSpd: 176,
       attackRange: 54,

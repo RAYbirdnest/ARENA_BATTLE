@@ -156,29 +156,29 @@ const SKILL_LIST: readonly SkillDef[] = [
   // ── 전사 ─────────────────────────────────────────────────────
   {
     id: 'vanguard_q', jobId: 'vanguard', slot: 'Q', name: '방패 돌격',
-    desc: '방패를 앞세워 돌진해 처음 부딪힌 적에게 피해를 주고 0.6초 기절시킨다.',
-    cooldownSec: 7, castTimeSec: 0, aim: 'DIRECTION', rangePx: 140, tags: ['MELEE', 'MOVE', 'CONTROL'],
+    desc: '방패를 앞세워 돌진해 처음 부딪힌 적에게 피해를 주고 0.35초 기절시킨다.',
+    cooldownSec: 8, castTimeSec: 0, aim: 'DIRECTION', rangePx: 140, tags: ['MELEE', 'MOVE', 'CONTROL'],
     delivery: { kind: 'DASH', distancePx: 140, speedPx: 700, widthPx: 50 },
     damage: { type: 'PHYSICAL', base: 50, adRatio: 0.8, apRatio: 0 },
-    applies: [{ kind: 'STUN', durationSec: 0.6 }],
+    applies: [{ kind: 'STUN', durationSec: 0.35 }],
   },
   {
     id: 'vanguard_e', jobId: 'vanguard', slot: 'E', name: '강철 회전',
-    desc: '무기를 휘둘러 주변 적에게 피해와 둔화를 주고, 최대 HP 12% 보호막을 3초간 얻는다.',
+    desc: '무기를 휘둘러 주변 적에게 피해와 둔화를 주고, 최대 HP 7% 보호막을 3초간 얻는다.',
     cooldownSec: 10, castTimeSec: 0, aim: 'SELF', rangePx: 0, tags: ['MELEE', 'DEFENSE'],
     delivery: { kind: 'CIRCLE', radiusPx: 95, delaySec: 0 },
     damage: { type: 'PHYSICAL', base: 40, adRatio: 0.6, apRatio: 0 },
     applies: [{ kind: 'SLOW', durationSec: 1.0, magnitude: 0.25 }],
-    selfApplies: [{ kind: 'SHIELD', durationSec: 3, magnitude: 0.12 }],
+    selfApplies: [{ kind: 'SHIELD', durationSec: 3, magnitude: 0.07 }],
   },
   {
     id: 'vanguard_r', jobId: 'vanguard', slot: 'R', name: '대지 분쇄',
-    desc: '전방으로 충격파를 보내 적을 밀어낸다. 벽이나 석주에 부딪히면 1초 기절.',
+    desc: '전방으로 충격파를 보내 적을 밀어낸다. 벽이나 석주에 부딪히면 0.7초 기절.',
     cooldownSec: 35, castTimeSec: 0.35, aim: 'DIRECTION', rangePx: 260, tags: ['MELEE', 'CONTROL'],
     delivery: { kind: 'LINE', lengthPx: 260, widthPx: 80 },
     damage: { type: 'PHYSICAL', base: 120, adRatio: 1.2, apRatio: 0 },
     applies: [{ kind: 'KNOCKBACK', durationSec: 0.3, distancePx: 140 }],
-    wallSlamStunSec: 1.0,
+    wallSlamStunSec: 0.7,
   },
 
   // ── 마법사 ───────────────────────────────────────────────────
@@ -216,7 +216,7 @@ const SKILL_LIST: readonly SkillDef[] = [
     desc: '시위를 당겨 적을 꿰뚫는 화살을 멀리 쏜다.',
     cooldownSec: 6, castTimeSec: 0.25, aim: 'DIRECTION', rangePx: 620, tags: ['RANGED', 'PROJECTILE', 'EXECUTE'],
     delivery: { kind: 'PROJECTILE', speedPx: 900, radiusPx: 8, pierce: true, shots: 1, shotIntervalSec: 0 },
-    damage: { type: 'PHYSICAL', base: 60, adRatio: 1.0, apRatio: 0 },
+    damage: { type: 'PHYSICAL', base: 70, adRatio: 1.1, apRatio: 0 },
     applies: [],
   },
   {
@@ -274,7 +274,7 @@ const SKILL_LIST: readonly SkillDef[] = [
     applies: [],
     mechanic: {
       kind: 'SKELETON_SUMMON', maxSkeletons: 3, lifetimeSec: 12,
-      hpBase: 150, hpApRatio: 1.0, damageBase: 12, damageApRatio: 0.2, atkSpd: 1.0, moveSpd: 160,
+      hpBase: 130, hpApRatio: 0.6, damageBase: 12, damageApRatio: 0.2, atkSpd: 1.0, moveSpd: 160,
       kamikazeDamageBase: 60, kamikazeApRatio: 0.45, kamikazeRadiusPx: 70,
     },
   },
@@ -406,8 +406,8 @@ export interface PassiveDef {
 export const BASE_PASSIVES: Record<BaseJobId, PassiveDef> = {
   vanguard: {
     id: 'vanguard_p', jobId: 'vanguard', name: '불굴',
-    desc: 'HP가 50% 아래로 처음 떨어지면 3초간 최대 HP 15% 보호막 (라운드당 1회).',
-    mechanic: { kind: 'UNYIELDING', hpThresholdPct: 0.5, shieldPct: 0.15, shieldSec: 3 },
+    desc: 'HP가 40% 아래로 처음 떨어지면 3초간 최대 HP 10% 보호막 (라운드당 1회).',
+    mechanic: { kind: 'UNYIELDING', hpThresholdPct: 0.4, shieldPct: 0.1, shieldSec: 3 },
   },
   arcanist: {
     id: 'arcanist_p', jobId: 'arcanist', name: '마력 과부하',
@@ -416,16 +416,16 @@ export const BASE_PASSIVES: Record<BaseJobId, PassiveDef> = {
   },
   ranger: {
     id: 'ranger_p', jobId: 'ranger', name: '집중 사격',
-    desc: '같은 대상을 연속으로 맞힐 때마다 공격속도 +5% (최대 5중첩, 2.5초 유지).',
-    mechanic: { kind: 'FOCUS_FIRE', atkSpdPerStack: 0.05, maxStacks: 5, stackDurationSec: 2.5 },
+    desc: '같은 대상을 연속으로 맞힐 때마다 공격속도 +6% (최대 5중첩, 2.5초 유지).',
+    mechanic: { kind: 'FOCUS_FIRE', atkSpdPerStack: 0.06, maxStacks: 5, stackDurationSec: 2.5 },
   },
 };
 
 export const REBIRTH_PASSIVES: Record<RebirthJobId, PassiveDef> = {
   berserker: {
     id: 'berserker_p', jobId: 'berserker', name: '피의 광기',
-    desc: '잃은 HP 10%당 공격속도 +4%, 흡혈 +1.5%.',
-    mechanic: { kind: 'BLOOD_FRENZY', atkSpdPer10Missing: 0.04, omnivampPer10Missing: 0.015 },
+    desc: '잃은 HP 10%당 공격속도 +5%, 흡혈 +1.5%.',
+    mechanic: { kind: 'BLOOD_FRENZY', atkSpdPer10Missing: 0.05, omnivampPer10Missing: 0.015 },
   },
   necromancer: {
     id: 'necromancer_p', jobId: 'necromancer', name: '영혼 수확',
@@ -434,8 +434,8 @@ export const REBIRTH_PASSIVES: Record<RebirthJobId, PassiveDef> = {
   },
   shadowblade: {
     id: 'shadowblade_p', jobId: 'shadowblade', name: '배후 습격',
-    desc: '등 뒤 120° 안에서 치거나 은신을 풀며 처음 치면 확정 치명타 + 추가 피해.',
-    mechanic: { kind: 'BACKSTAB', backArcDeg: 120, bonusDamage: { type: 'PHYSICAL', base: 30, adRatio: 0.3, apRatio: 0 } },
+    desc: '등 뒤 120° 안에서 치거나 은신을 풀며 처음 치면 확정 치명타 + 추가 피해(20 + 공격력 20%).',
+    mechanic: { kind: 'BACKSTAB', backArcDeg: 120, bonusDamage: { type: 'PHYSICAL', base: 20, adRatio: 0.2, apRatio: 0 } },
   },
 };
 

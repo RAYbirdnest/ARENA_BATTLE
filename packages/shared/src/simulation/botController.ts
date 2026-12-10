@@ -78,13 +78,22 @@ export class BotBrain {
     }
 
     let mv = normalize(tx - me.x, ty - me.y);
-    if (!melee && visible && !(crystal && crystal.d < d * 0.7)) {
-      // 원거리: 사거리 80% 유지 + 좌우 이동
+    const oppMelee = JOBS[opp.jobId].dash.type === 'MELEE';
+    // 근접 상대가 닿을 수 있는 위험 거리 (사거리 + 돌파 스텝 일부)
+    const threat = oppMelee ? opp.stats.attackRange + 26 + 90 : 0;
+    if (!melee && visible && !(crystal && crystal.d < d * 0.7 && crystal.d < threat)) {
+      // 원거리: 사거리 80% 유지 + 좌우 이동, 근접 상대가 위험 거리 안이면 물러남
       const want = me.stats.attackRange * 0.8;
-      const toward = d > want ? 1 : d < want * 0.7 ? -1 : 0;
+      const toward = d < threat ? -1.2 : d > want ? 1 : d < want * 0.7 ? -1 : 0;
       if (chance(this.rng, 0.08)) this.strafeSign *= -1;
       const n = normalize(opp.x - me.x, opp.y - me.y);
-      mv = normalize(n.x * toward - n.y * this.strafeSign * 0.8, n.y * toward + n.x * this.strafeSign * 0.8);
+      const strafe = d < threat ? 0.5 : 0.8;
+      mv = normalize(n.x * toward - n.y * this.strafeSign * strafe, n.y * toward + n.x * this.strafeSign * strafe);
+      // 벽에 몰리지 않게 중앙 쪽으로 조금 당김
+      if (Math.hypot(me.x, me.y) > state.hazard.barrierRadiusPx * 0.7) {
+        const inward = normalize(-me.x, -me.y);
+        mv = normalize(mv.x + inward.x * 0.6, mv.y + inward.y * 0.6);
+      }
     }
 
     // 줄어드는 결계 안쪽 유지
@@ -121,7 +130,7 @@ export class BotBrain {
     if (me.dashCharges > 0 && actions.length === 0 && visible && chance(this.rng, p.dashChance)) {
       if (melee && d > 90 && d < 220) {
         actions.push({ kind: 'DASH', dirX: opp.x - me.x, dirY: opp.y - me.y });
-      } else if (!melee && d < 100) {
+      } else if (!melee && d < (oppMelee ? opp.stats.attackRange + 70 : 100)) {
         actions.push({ kind: 'DASH', dirX: me.x - opp.x - (me.y - opp.y) * 0.5, dirY: me.y - opp.y + (me.x - opp.x) * 0.5 });
       }
     }
