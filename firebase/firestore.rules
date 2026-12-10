@@ -155,54 +155,97 @@ service cloud.firestore {
         && (!('cosmeticParts' in d.loadout) || validCosmetics(d.loadout.cosmeticParts, d.progression));
     }
 
-    // commitMatchResult(): 숙련도는 정확히 한 직업만 한 판 늘어나야 한다
-    // om · nm: 이전 · 새 jobMastery. 직업 6개마다 같은 값을 다시 계산하지 않도록 밖에서 넘겨받는다.
-    function masteryMatchStep(om, nm, job, winDelta) {
-      let a = om[job];
-      let b = nm[job];
-      return a == b || (
-        b.diff(a).affectedKeys().hasOnly(['level', 'exp', 'totalExp', 'matches', 'wins'])
+    // [식 개수 주의] 규칙은 요청 한 번에 식을 1000개까지만 평가한다.
+    // let 변수는 함수에 들어갈 때 모두 미리 계산되고(한 번 계산한 값은 재사용), 함수 인자도 부를 때 한 번 계산된다.
+    // 그래서 자주 읽는 값은 let으로 한 번만 읽고, 실패할 수 있는 검사는 무거운 let이 있는 함수 앞에서 먼저 거른다.
+
+    // commitMatchResult(): 숙련도는 정확히 한 직업만 한 판 늘어나야 한다 (a · b: 그 직업의 이전 · 새 값)
+    function masteryMatchStep(a, b, winDelta) {
+      return b.diff(a).affectedKeys().hasOnly(['level', 'exp', 'totalExp', 'matches', 'wins'])
         && b.matches == a.matches + 1
         && b.wins == a.wins + winDelta
         && b.totalExp > a.totalExp && b.totalExp - a.totalExp <= MAX_MATCH_EXP()
         && b.level >= a.level && b.level <= MAX_MASTERY_LV()
-        && b.exp >= 0
-      );
+        && b.exp >= 0;
+    }
+    // cm: 바뀐 직업 목록. 바뀐 직업만 검사한다 (목록에 없는 직업은 diff 결과상 그대로인 게 확실하다).
+    function masteryOk(om, nm, cm, winDelta) {
+      return cm.size() == 1 && cm.hasOnly(ALL_JOBS())
+        && (!('vanguard' in cm) || masteryMatchStep(om.vanguard, nm.vanguard, winDelta))
+        && (!('arcanist' in cm) || masteryMatchStep(om.arcanist, nm.arcanist, winDelta))
+        && (!('ranger' in cm) || masteryMatchStep(om.ranger, nm.ranger, winDelta))
+        && (!('berserker' in cm) || masteryMatchStep(om.berserker, nm.berserker, winDelta))
+        && (!('necromancer' in cm) || masteryMatchStep(om.necromancer, nm.necromancer, winDelta))
+        && (!('shadowblade' in cm) || masteryMatchStep(om.shadowblade, nm.shadowblade, winDelta));
     }
 
-    function isMatchSettlement() {
-      let o = resource.data;
-      let n = request.resource.data;
-      let stoneDelta = n.economy.soulStones - o.economy.soulStones;
-      let winDelta = n.stats.wins - o.stats.wins;
-      let top3Delta = n.stats.top3 - o.stats.top3;
-      let om = o.progression.jobMastery;
-      let nm = n.progression.jobMastery;
-      return changedTop().hasOnly(['lastLoginAt', 'economy', 'progression', 'stats', 'quests', 'season'])
-        // 정산 빈도 제한: lastLoginAt은 계속 증가해야 하고 미래일 수 없다 → 2분에 1회 이상 불가
-        // (정산이 아닌 요청은 lastLoginAt을 바꾸지 않으므로 여기서 바로 걸러진다)
-        && n.lastLoginAt >= o.lastLoginAt + MIN_MATCH_INTERVAL_MS()
+    // 정산 때 과제: 날짜 · 주 · 과제 종류 · 수령 여부는 그대로, 진행도만 0~10 늘어난다 (과제가 없거나 그대로여도 됨)
+    // 목표를 넘는지는 보지 않는다. 넘겨도 보상은 claimQuest 때 정해진 양만 받고, 정산 간격(2분)과 +10 제한이 속도를 막는다.
+    function QUEST_GAINS() { return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]; }
+    function questsProgressOnly(oq, nq, od, nd, ow, nw) {
+      return nq.keys().hasOnly(['day', 'daily', 'week', 'weekly'])
+        && nq.day == oq.day && nq.week == oq.week
+        && nd.size() == 3 && nw.size() == 3
+        && nd[0].diff(od[0]).affectedKeys().hasOnly(['progress'])
+        && nd[1].diff(od[1]).affectedKeys().hasOnly(['progress'])
+        && nd[2].diff(od[2]).affectedKeys().hasOnly(['progress'])
+        && nw[0].diff(ow[0]).affectedKeys().hasOnly(['progress'])
+        && nw[1].diff(ow[1]).affectedKeys().hasOnly(['progress'])
+        && nw[2].diff(ow[2]).affectedKeys().hasOnly(['progress'])
+        // 여섯 과제의 증가량을 한 번에 검사 (모두 0~10의 정수)
+        && [nd[0].progress - od[0].progress, nd[1].progress - od[1].progress, nd[2].progress - od[2].progress,
+            nw[0].progress - ow[0].progress, nw[1].progress - ow[1].progress, nw[2].progress - ow[2].progress]
+           .toSet().hasOnly(QUEST_GAINS());
+    }
+    function questsSettleOk(o, n) {
+      return (!('quests' in o) && !('quests' in n))
+        || ('quests' in o && 'quests' in n
+            && (o.quests == n.quests
+                || questsProgressOnly(o.quests, n.quests, o.quests.daily, n.quests.daily, o.quests.weekly, n.quests.weekly)));
+    }
+    // 정산 때 시즌 최고 RP 갱신 (season 필드는 첫 시즌 넘김 때 생긴다)
+    function seasonSettleOk(o, n) {
+      return (!('season' in o) && !('season' in n))
+        || ('season' in o && 'season' in n
+            && n.season.keys().hasOnly(['id', 'peakRating'])
+            && n.season.id == o.season.id
+            && n.season.peakRating == (n.stats.rating > o.season.peakRating ? n.stats.rating : o.season.peakRating));
+    }
+
+    function settlementBody(o, n) {
+      let oe = o.economy;
+      let ne = n.economy;
+      let os = o.stats;
+      let ns = n.stats;
+      let op = o.progression;
+      let np = n.progression;
+      let stoneDelta = ne.soulStones - oe.soulStones;
+      let winDelta = ns.wins - os.wins;
+      let top3Delta = ns.top3 - os.top3;
+      return n.diff(o).affectedKeys().hasOnly(['lastLoginAt', 'economy', 'progression', 'stats', 'quests', 'season'])
         && notFuture(n.lastLoginAt)
-        && questsSettleOk() && seasonSettleOk()
+        && questsSettleOk(o, n) && seasonSettleOk(o, n)
         // 재화
-        && changedIn('economy').hasOnly(['soulStones', 'fateStones'])
+        && ne.diff(oe).affectedKeys().hasOnly(['soulStones', 'fateStones'])
         && stoneDelta >= 40 && stoneDelta <= MAX_MATCH_STONES()
-        && n.economy.fateStones >= 0 && n.economy.fateStones <= o.economy.fateStones
+        && ne.fateStones >= 0 && ne.fateStones <= oe.fateStones
         // 전적: 1위(win)이면 반드시 top3도 +1, RP는 1위 +48 ~ 8위 -40
-        && n.stats.keys().hasOnly(['matchesPlayed', 'wins', 'top3', 'rating'])
-        && n.stats.matchesPlayed == o.stats.matchesPlayed + 1
+        && ns.keys().hasOnly(['matchesPlayed', 'wins', 'top3', 'rating'])
+        && ns.matchesPlayed == os.matchesPlayed + 1
         && winDelta in [0, 1] && top3Delta in [0, 1] && winDelta <= top3Delta
-        && n.stats.rating >= 100
-        && n.stats.rating <= o.stats.rating + 48 && n.stats.rating >= o.stats.rating - 40
+        && ns.rating >= 100 && ns.rating <= os.rating + 48 && ns.rating >= os.rating - 40
         // 진행도
-        && changedIn('progression').hasOnly(['soulLevel', 'soulExp', 'overflowExp', 'jobMastery'])
-        && n.progression.soulLevel >= o.progression.soulLevel && n.progression.soulLevel <= MAX_SOUL_LV()
-        && n.progression.soulExp >= 0
-        && n.progression.overflowExp >= o.progression.overflowExp && n.progression.overflowExp <= MAX_OVERFLOW()
-        && changedMastery().size() == 1
-        && masteryMatchStep(om, nm, 'vanguard', winDelta) && masteryMatchStep(om, nm, 'arcanist', winDelta)
-        && masteryMatchStep(om, nm, 'ranger', winDelta) && masteryMatchStep(om, nm, 'berserker', winDelta)
-        && masteryMatchStep(om, nm, 'necromancer', winDelta) && masteryMatchStep(om, nm, 'shadowblade', winDelta);
+        && np.diff(op).affectedKeys().hasOnly(['soulLevel', 'soulExp', 'overflowExp', 'jobMastery'])
+        && np.soulLevel >= op.soulLevel && np.soulLevel <= MAX_SOUL_LV()
+        && np.soulExp >= 0
+        && np.overflowExp >= op.overflowExp && np.overflowExp <= MAX_OVERFLOW()
+        && masteryOk(op.jobMastery, np.jobMastery, np.jobMastery.diff(op.jobMastery).affectedKeys(), winDelta);
+    }
+    function isMatchSettlement() {
+      // 정산 빈도 제한: lastLoginAt은 계속 증가해야 하고 미래일 수 없다 → 2분에 1회 이상 불가
+      // (정산 본문의 변수를 계산하기 전에 먼저 거른다)
+      return request.resource.data.lastLoginAt >= resource.data.lastLoginAt + MIN_MATCH_INTERVAL_MS()
+        && settlementBody(resource.data, request.resource.data);
     }
 
     // performRebirth(): 영혼 Lv.10에서만, 보상 영혼석은 400/500/600/700/800 고정, 상위 직업은 최대 1개
@@ -435,31 +478,6 @@ service cloud.firestore {
         && (n.week == o.week ? n.weekly == o.weekly : freshWeekly(n.weekly));
     }
 
-    // 정산 때 과제: 날짜 · 주 · 과제 종류 · 수령 여부는 그대로, 진행도만 0~10 늘어난다 (과제가 없거나 그대로여도 됨)
-    // 목표를 넘는지는 보지 않는다. 과제마다 정의표를 다시 만들면 식 1000개 한도를 넘고,
-    // 목표를 넘겨도 보상은 claimQuest 때 정해진 양만 받으며 정산 간격(2분)과 +10 제한이 속도를 막는다.
-    function QUEST_GAINS() { return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]; }
-    function questKeep(a, b) { return b.diff(a).affectedKeys().hasOnly(['progress']); }
-    function questsSettleStep(oq, nq) {
-      return oq == nq || (
-        nq.keys().hasOnly(['day', 'daily', 'week', 'weekly'])
-        && nq.day == oq.day && nq.week == oq.week
-        && nq.daily.size() == 3 && nq.weekly.size() == 3
-        && questKeep(oq.daily[0], nq.daily[0]) && questKeep(oq.daily[1], nq.daily[1])
-        && questKeep(oq.daily[2], nq.daily[2]) && questKeep(oq.weekly[0], nq.weekly[0])
-        && questKeep(oq.weekly[1], nq.weekly[1]) && questKeep(oq.weekly[2], nq.weekly[2])
-        // 여섯 과제의 증가량을 한 번에 검사 (모두 0~10의 정수)
-        && [nq.daily[0].progress - oq.daily[0].progress, nq.daily[1].progress - oq.daily[1].progress,
-            nq.daily[2].progress - oq.daily[2].progress, nq.weekly[0].progress - oq.weekly[0].progress,
-            nq.weekly[1].progress - oq.weekly[1].progress, nq.weekly[2].progress - oq.weekly[2].progress]
-           .toSet().hasOnly(QUEST_GAINS()));
-    }
-    function questsSettleOk() {
-      return (!('quests' in resource.data) && !('quests' in request.resource.data))
-        || ('quests' in resource.data && 'quests' in request.resource.data
-            && questsSettleStep(resource.data.quests, request.resource.data.quests));
-    }
-
     // claimQuest(): 완료한 과제 하나의 claimed를 켜고 정해진 보상만
     // spec = [목표, 보상]. 바뀐 과제에서만 정의표를 한 번 만든다.
     function questClaimOk(a, b, stones, spec) {
@@ -498,17 +516,6 @@ service cloud.firestore {
         : peak >= 1500 ? 'title_season_platinum' : peak >= 1300 ? 'title_season_gold' : '';
     }
 
-    // 정산 때 시즌 최고 RP 갱신 (season 필드는 첫 시즌 넘김 때 생긴다)
-    function seasonSettleOk() {
-      let o = resource.data;
-      let n = request.resource.data;
-      return (!('season' in o) && !('season' in n))
-        || ('season' in o && 'season' in n
-            && n.season.keys().hasOnly(['id', 'peakRating'])
-            && n.season.id == o.season.id
-            && n.season.peakRating == (n.stats.rating > o.season.peakRating ? n.stats.rating : o.season.peakRating));
-    }
-
     // rolloverSeason(): 시즌이 바뀌면 RP 소프트 리셋 + 지난 시즌 최고 티어 보상
     function isSeasonRollover() {
       let o = resource.data;
@@ -528,25 +535,32 @@ service cloud.firestore {
         && ((cos == '' || cos in oc) ? nc == oc : (appendedOne(oc, nc) && lastOf(nc) == cos));
     }
 
+    // 바뀐 최상위 필드(k)를 보고 해당하는 검사로 보낸다. 각 검사는 자기 조건(바뀐 필드 목록 포함)을 다시 확인하므로
+    // 모든 검사를 OR로 차례로 시도하던 때와 허용 범위가 같고, 관계없는 검사의 변수 계산 비용만 줄어든다.
+    function validUpdate(k) {
+      return (k.hasOnly(['nickname']) && isNicknameChange())
+        || (k.hasOnly(['loadout']) && isLoadoutChange())
+        || (k.hasOnly(['economy']) && isFateCharge())
+        || (k.hasOnly(['quests']) && isQuestRefresh())
+        || (k.hasOnly(['economy', 'quests']) && isQuestClaim())
+        || ('lastLoginAt' in k && isMatchSettlement())
+        || (k.hasOnly(['economy', 'progression'])
+            && progressionUpdate(request.resource.data.progression.diff(resource.data.progression).affectedKeys()))
+        || ('season' in k && isSeasonRollover());
+    }
+    // 진행도를 바꾸는 요청은 바뀐 진행도 필드(pk)로 다시 나눈다
+    function progressionUpdate(pk) {
+      return ('achievements' in pk && isAchievementClaim())
+        || ('jobMastery' in pk && isMilestoneClaim())
+        || ('rebirthCount' in pk && isRebirth())
+        || (pk.hasOnly(['unlockedArts', 'unlockedEngravings', 'ownedCosmetics']) && isSoulStoneUnlock());
+    }
+
     match /users/{uid} {
       allow get: if isSelf(uid);
       allow list: if false;
       allow create: if isSelf(uid) && validCreate(uid);
-      // 순서: 바뀐 최상위 필드만 보고 바로 걸러지는 검사를 앞에, 자주 쓰는 정산 · 업적을 그다음에 둔다.
-      // 모두 OR이라 순서를 바꿔도 허용 · 거부 범위는 같고, 식 1000개 한도에서 앞쪽 실패 비용만 줄어든다.
-      allow update: if isSelf(uid) && (
-        isNicknameChange()
-        || isLoadoutChange()
-        || isFateCharge()
-        || isQuestRefresh()
-        || isQuestClaim()
-        || isMatchSettlement()
-        || isAchievementClaim()
-        || isSoulStoneUnlock()
-        || isMilestoneClaim()
-        || isRebirth()
-        || isSeasonRollover()
-      );
+      allow update: if isSelf(uid) && validUpdate(request.resource.data.diff(resource.data).affectedKeys());
       allow delete: if false;
     }
 

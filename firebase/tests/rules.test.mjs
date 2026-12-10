@@ -264,6 +264,13 @@ await test('[거부] 정산하면서 두 직업 숙련도를 동시에 올리기
   n.progression.jobMastery.ranger.totalExp += 150;
   await assertFails(userDoc(U).set(n));
 });
+await test('[거부] 정산하면서 숙련도 대신 없는 직업 키 추가', async () => {
+  const p = await seed(oldProfile());
+  const n = settled(p, { stones: 200, exp: 140, rank: 4 });
+  n.progression.jobMastery.vanguard = clone(p.progression.jobMastery.vanguard);
+  n.progression.jobMastery.paladin = { level: 1, exp: 140, totalExp: 140, matches: 1, wins: 0, claimedMilestones: [] };
+  await assertFails(userDoc(U).set(n));
+});
 
 // --- 운명석 충전
 await test('[허용] 운명석 +1 충전', async () => {
@@ -658,7 +665,7 @@ function padExpr(k) {
 function paddedRules(k, kind) {
   return kind === 'get'
     ? rules.replace('allow get: if isSelf(uid);', `allow get: if ${padExpr(k)} && isSelf(uid);`)
-    : rules.replace('allow update: if isSelf(uid) && (', `allow update: if ${padExpr(k)} && isSelf(uid) && (`);
+    : rules.replace('allow update: if isSelf(uid) && ', `allow update: if ${padExpr(k)} && isSelf(uid) && `);
 }
 let probeSeq = 0;
 async function passesWithPad(k, kind, scenario) {
