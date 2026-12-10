@@ -397,6 +397,16 @@ await test('[허용] 무거운 업적: 6직업 Lv.5 · 업적 19개 보유 상�
   n.progression.ownedCosmetics.push('title_ach_allrounder');
   await assertSucceeds(userDoc(U).set(n));
 });
+await test('[허용] 무거운 업적: 마지막 직업만 숙련 Lv.10에서 ach_mastery_10', async () => {
+  const p = await seed(veteranProfile((x) => {
+    delete x.progression.achievements.ach_mastery_10;
+    x.progression.jobMastery.shadowblade.level = 10;
+  }));
+  const n = clone(p);
+  n.economy.soulStones += 250;
+  n.progression.achievements.ach_mastery_10 = Date.now();
+  await assertSucceeds(userDoc(U).set(n));
+});
 await test('[거부] 새 업적을 받으면서 이미 받은 업적 시각 바꾸기', async () => {
   const p = await seed(veteranProfile((x) => { delete x.progression.achievements.ach_jobs_6; }));
   const n = clone(p);
@@ -633,3 +643,101 @@ if (passed !== results.length) {
   console.log('FAIL 항목은 규칙과 실제 데이터 모양이 어긋난 부분입니다. 출력 전체를 Claude에게 보여 주세요.');
   process.exit(1);
 }
+
+// ================================================================= 식 여유 측정 (참고용 — 결과는 통과 여부에 영향 없음)
+// 규칙은 요청 한 번에 식을 1000개까지만 평가한다. 무거운 요청이 한도까지 얼마나 남았는지 대략 잰다.
+// 방법: allow 조건 앞에 "1을 K번 더하는" 식을 붙여 여전히 통과하는 최대 K를 찾는다.
+//       읽기(get) 요청은 규칙 비용이 거의 없으므로, 읽기에서 찾은 K로 "더하기 1번 = 식 몇 개"를 맞춘다.
+const PROBE_HOST = process.env.FIRESTORE_EMULATOR_HOST ? {} : { host: '127.0.0.1', port: 8080 };
+function padExpr(k) {
+  if (k <= 0) return 'true';
+  const groups = [];
+  for (let i = 0; i < k; i += 20) groups.push('(' + Array(Math.min(20, k - i)).fill('1').join(' + ') + ')');
+  return `(${groups.join(' + ')}) > 0`;
+}
+function paddedRules(k, kind) {
+  return kind === 'get'
+    ? rules.replace('allow get: if isSelf(uid);', `allow get: if ${padExpr(k)} && isSelf(uid);`)
+    : rules.replace('allow update: if isSelf(uid) && (', `allow update: if ${padExpr(k)} && isSelf(uid) && (`);
+}
+let probeSeq = 0;
+async function passesWithPad(k, kind, scenario) {
+  const penv = await initializeTestEnvironment({
+    projectId: `demo-budget-${++probeSeq}`,
+    firestore: { rules: paddedRules(k, kind), ...PROBE_HOST },
+  });
+  try {
+    const { prev, next } = scenario();
+    await penv.withSecurityRulesDisabled(async (ctx) => { await ctx.firestore().doc(`users/${prev.uid}`).set(prev); });
+    const d = penv.authenticatedContext(prev.uid).firestore().doc(`users/${prev.uid}`);
+    if (kind === 'get') await d.get(); else await d.set(next);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await penv.cleanup();
+  }
+}
+async function maxPad(kind, scenario) {
+  if (!(await passesWithPad(0, kind, scenario))) return -1;
+  let lo = 0, hi = 1600;
+  while (hi - lo > 10) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (await passesWithPad(mid, kind, scenario)) lo = mid; else hi = mid;
+  }
+  return lo;
+}
+
+const probes = [
+  ['정산 (과제 3개 진행)', () => {
+    const prev = oldProfile((x) => { x.quests = freshQuests(); });
+    const next = settled(prev, { stones: 200, exp: 140, rank: 4 });
+    next.quests.daily[0].progress = 1; next.quests.daily[1].progress = 1; next.quests.weekly[0].progress = 1;
+    return { prev, next };
+  }],
+  ['정산 (과제 6개 + 시즌, 오래 한 계정)', () => {
+    const prev = veteranProfile((x) => { x.quests = freshQuests(); x.season = { id: 1, peakRating: x.stats.rating }; });
+    const next = settled(prev, { stones: 290, exp: 210, rank: 1 });
+    next.season.peakRating = next.stats.rating;
+    for (const l of [next.quests.daily, next.quests.weekly]) for (const e of l) e.progress += 1;
+    return { prev, next };
+  }],
+  ['업적 ach_jobs_6 (+칭호)', () => {
+    const prev = veteranProfile((x) => { delete x.progression.achievements.ach_jobs_6; });
+    const next = clone(prev);
+    next.economy.soulStones += 300;
+    next.progression.achievements.ach_jobs_6 = Date.now();
+    next.progression.ownedCosmetics.push('title_ach_allrounder');
+    return { prev, next };
+  }],
+  ['업적 ach_mastery_10', () => {
+    const prev = veteranProfile((x) => { delete x.progression.achievements.ach_mastery_10; x.progression.jobMastery.shadowblade.level = 10; });
+    const next = clone(prev);
+    next.economy.soulStones += 250;
+    next.progression.achievements.ach_mastery_10 = Date.now();
+    return { prev, next };
+  }],
+  ['과제 보상 수령', () => {
+    const prev = veteranProfile((x) => { x.quests = freshQuests(); x.quests.weekly[2].progress = 2; });
+    const next = clone(prev);
+    next.economy.soulStones += 250;
+    next.quests.weekly[2].claimed = true;
+    return { prev, next };
+  }],
+];
+
+try {
+  console.log('\n식 여유 측정 (참고용)');
+  const kGet = await maxPad('get', () => ({ prev: oldProfile(), next: null }));
+  if (kGet <= 0) throw new Error('읽기 기준값을 잴 수 없음');
+  const unit = 992 / kGet; // 읽기 요청 자체 비용(식 약 8개)을 뺀 값
+  for (const [name, scenario] of probes) {
+    const k = await maxPad('update', scenario);
+    if (k < 0) { console.log(`  ${name}: 패딩 없이도 거부됨 (측정 불가)`); continue; }
+    const left = Math.round(k * unit);
+    console.log(`  ${name}: 사용 약 ${1000 - left}개 · 남은 여유 약 ${left}개`);
+  }
+} catch (e) {
+  console.log(`  측정 생략: ${(e && e.message) || e}`);
+}
+process.exit(0);
