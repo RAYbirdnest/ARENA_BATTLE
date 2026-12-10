@@ -26,6 +26,7 @@ import { checkRingEnd, forfeitRing, updateHazards } from './ringHazardSystem';
 import { emitHook, HookListener, SimContext } from './simContext';
 import { createArtListener, handleCast, handleSkillTimer, onSkillProjectileHit, takeDueTimers, updateAreas, updateCasting, updateSkillMove } from './skillSystem';
 import { createRebirthListener, handleRebirthTimer, onRebirthProjectileEnd, updateRebirthEntities } from './rebirthMechanics';
+import { createBasePassiveListener } from './jobPassives';
 
 // =============================================================================
 // 20Hz 링 전투 오케스트레이터
@@ -123,7 +124,7 @@ export class RingSimulator {
     this.ctx = {
       state: this.state,
       arena: ARENAS[this.state.arenaId],
-      listeners: [createBaseAugmentListener(), createAugmentListener(), createArtListener(), createRebirthListener(), ...listeners],
+      listeners: [createBaseAugmentListener(), createAugmentListener(), createArtListener(), createBasePassiveListener(), createRebirthListener(), ...listeners],
       dt: 1 / SIM.TICK_RATE,
       onSkillProjectileHit,
       onProjectileEnd: (ctx, p) => {

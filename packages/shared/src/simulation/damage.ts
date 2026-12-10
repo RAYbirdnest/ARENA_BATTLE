@@ -47,7 +47,7 @@ export function dealDamage(ctx: SimContext, sourceSlot: number, targetSlot: numb
     dmg *= 1 - getWeakenPct(source.status);
     dmg *= productHook(ctx, (l) => l.outgoingDamageMult?.(ctx, source, target, info, dmg));
   }
-  dmg *= productHook(ctx, (l) => l.incomingDamageMult?.(ctx, target, info));
+  dmg *= productHook(ctx, (l) => l.incomingDamageMult?.(ctx, target, info, sourceSlot));
 
   if (info.damageType === 'PHYSICAL') dmg *= calcMitigationMultiplier(target.stats.armor, source?.stats.penPct ?? 0);
   else if (info.damageType === 'MAGIC') dmg *= calcMitigationMultiplier(target.stats.mr, source?.stats.penPct ?? 0);

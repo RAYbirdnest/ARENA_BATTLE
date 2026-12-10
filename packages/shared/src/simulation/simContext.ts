@@ -31,8 +31,8 @@ export interface HookListener {
   onTick?(ctx: SimContext, unit: RingUnitState, dt: number): void;
   /** 가하는 피해 배율 (곱해짐) */
   outgoingDamageMult?(ctx: SimContext, source: RingUnitState, target: RingUnitState | null, info: DamageInfo, amount: number): number;
-  /** 받는 피해 배율 (곱해짐) */
-  incomingDamageMult?(ctx: SimContext, target: RingUnitState, info: DamageInfo): number;
+  /** 받는 피해 배율 (곱해짐). sourceSlot은 환경 피해면 -1 */
+  incomingDamageMult?(ctx: SimContext, target: RingUnitState, info: DamageInfo, sourceSlot?: number): number;
   /** 치명타 강제 (true면 치명) */
   forceCrit?(ctx: SimContext, source: RingUnitState, target: RingUnitState, info: DamageInfo): boolean;
   /** 추가 공속 비율 (더해짐) */

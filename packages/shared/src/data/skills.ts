@@ -1,4 +1,4 @@
-import { JobId, RebirthJobId } from './constants';
+import { BaseJobId, JobId, RebirthJobId } from './constants';
 import { DamageType, SkillTag } from './jobs';
 import { StatusApplySpec } from '../domain/statusEffects';
 
@@ -274,7 +274,7 @@ const SKILL_LIST: readonly SkillDef[] = [
     applies: [],
     mechanic: {
       kind: 'SKELETON_SUMMON', maxSkeletons: 3, lifetimeSec: 12,
-      hpBase: 180, hpApRatio: 1.0, damageBase: 14, damageApRatio: 0.2, atkSpd: 1.0, moveSpd: 160,
+      hpBase: 150, hpApRatio: 1.0, damageBase: 12, damageApRatio: 0.2, atkSpd: 1.0, moveSpd: 160,
       kamikazeDamageBase: 60, kamikazeApRatio: 0.45, kamikazeRadiusPx: 70,
     },
   },
@@ -343,7 +343,36 @@ export function getJobSkills(jobId: JobId): Record<SkillSlot, SkillDef> {
   return { Q: pick('Q'), E: pick('E'), R: pick('R') };
 }
 
-// ---------------------------------------------------------------- 환생 직업 패시브
+// ---------------------------------------------------------------- 직업 패시브 (6직업 모두)
+//
+// 원래 직업 패시브는 단순하고 꾸준한 효과, 환생 직업 패시브는 조건부로 크게 터지는 효과로 대비시킨다.
+//   전사 불굴(위기 때 보호막 1회)      ↔ 광전사 피의 광기(잃은 체력만큼 공속 · 흡혈)
+//   마법사 마력 과부하(스킬→평타 연계) ↔ 강령술사 영혼 수확(저주 중첩 → 해골 소환)
+//   궁수 집중 사격(연속 평타 공속 중첩) ↔ 그림자 암살자 배후 습격(등 뒤 · 은신 확정 치명)
+
+export type JobPassiveMechanic =
+  | {
+      kind: 'UNYIELDING';
+      /** HP가 이 비율 아래로 처음 떨어지면 (라운드당 1회) */
+      hpThresholdPct: number;
+      /** 최대 HP 비례 보호막 */
+      shieldPct: number;
+      shieldSec: number;
+    }
+  | {
+      kind: 'ARCANE_OVERLOAD';
+      /** 스킬 적중 후 이 시간 안의 다음 평타에 추가 마법 피해 */
+      windowSec: number;
+      bonusDamage: DamageSpec;
+    }
+  | {
+      kind: 'FOCUS_FIRE';
+      /** 같은 대상을 연속으로 맞히면 공속 중첩 */
+      atkSpdPerStack: number;
+      maxStacks: number;
+      stackDurationSec: number;
+    }
+  | RebirthPassiveMechanic;
 
 export type RebirthPassiveMechanic =
   | {
@@ -368,11 +397,29 @@ export type RebirthPassiveMechanic =
 
 export interface PassiveDef {
   id: string;
-  jobId: RebirthJobId;
+  jobId: JobId;
   name: string;
   desc: string;
-  mechanic: RebirthPassiveMechanic;
+  mechanic: JobPassiveMechanic;
 }
+
+export const BASE_PASSIVES: Record<BaseJobId, PassiveDef> = {
+  vanguard: {
+    id: 'vanguard_p', jobId: 'vanguard', name: '불굴',
+    desc: 'HP가 50% 아래로 처음 떨어지면 3초간 최대 HP 15% 보호막 (라운드당 1회).',
+    mechanic: { kind: 'UNYIELDING', hpThresholdPct: 0.5, shieldPct: 0.15, shieldSec: 3 },
+  },
+  arcanist: {
+    id: 'arcanist_p', jobId: 'arcanist', name: '마력 과부하',
+    desc: '스킬을 맞히면 3초 안의 다음 평타가 추가 마법 피해(20 + 마력 30%)를 준다.',
+    mechanic: { kind: 'ARCANE_OVERLOAD', windowSec: 3, bonusDamage: { type: 'MAGIC', base: 20, adRatio: 0, apRatio: 0.3 } },
+  },
+  ranger: {
+    id: 'ranger_p', jobId: 'ranger', name: '집중 사격',
+    desc: '같은 대상을 연속으로 맞힐 때마다 공격속도 +5% (최대 5중첩, 2.5초 유지).',
+    mechanic: { kind: 'FOCUS_FIRE', atkSpdPerStack: 0.05, maxStacks: 5, stackDurationSec: 2.5 },
+  },
+};
 
 export const REBIRTH_PASSIVES: Record<RebirthJobId, PassiveDef> = {
   berserker: {
@@ -391,3 +438,6 @@ export const REBIRTH_PASSIVES: Record<RebirthJobId, PassiveDef> = {
     mechanic: { kind: 'BACKSTAB', backArcDeg: 120, bonusDamage: { type: 'PHYSICAL', base: 30, adRatio: 0.3, apRatio: 0 } },
   },
 };
+
+/** 6직업 패시브 */
+export const JOB_PASSIVES: Record<JobId, PassiveDef> = { ...BASE_PASSIVES, ...REBIRTH_PASSIVES };

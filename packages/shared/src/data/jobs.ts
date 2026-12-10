@@ -7,6 +7,12 @@ import { BaseUnitStats } from '../domain/statCalculator';
 // 가이드 확정 수치: 이동속도, 근접 평타 사거리(56/60/54), 원거리 투사체 속도(370/440),
 //                  약한 유도 선회(1.3~1.4 rad/s), 2타입 대쉬 수치, 근접 평타 선딜 0.15초
 // [초안] 표시: 체력 · 공격력 · 방어 · 공속 · 원거리 사거리 등 가이드에 없는 값 (밸런스 테스트 후 조정)
+//
+// 수평 확장 원칙: 환생 직업은 원래 직업보다 "강한" 직업이 아니라 "다르게 노는" 직업이다.
+//   - 모든 직업이 패시브를 하나씩 가진다 (skills.ts JOB_PASSIVES)
+//   - 원래 직업: 스탯이 탄탄하고 기믹이 단순한 안정형
+//   - 환생 직업: 기믹이 강한 대신 기본 스탯을 내준 고위험 · 고보상형
+//   - 기본 스탯 예산(jobStatBudget)은 환생 직업이 원래 직업을 넘지 않는다 (data.test.ts가 검사)
 // =============================================================================
 
 /** 각인 태그 매칭 · 직업 성향 분류에 쓰는 태그 */
@@ -150,7 +156,7 @@ export const JOBS: Record<JobId, JobDef> = {
     id: 'vanguard',
     name: '전사',
     tier: 'BASE',
-    summary: '높은 체력과 돌파 스텝으로 거리를 좁히는 근접 탱커',
+    summary: '단단한 체력과 정면 방어로 버티며 거리를 좁히는 근접 탱커 (안정형)',
     tags: ['MELEE', 'DEFENSE', 'CONTROL', 'MOVE'],
     baseStats: {
       maxHp: 1100, ad: 60, ap: 0, armor: 34, mr: 26, // [초안]
@@ -167,7 +173,7 @@ export const JOBS: Record<JobId, JobDef> = {
     id: 'arcanist',
     name: '마법사',
     tier: 'BASE',
-    summary: '장판과 제어로 공간을 장악하는 원거리 마법 딜러',
+    summary: '스킬과 평타를 엮어 직접 피해를 넣고 장판으로 공간을 장악하는 마법 딜러 (직접 딜형)',
     tags: ['RANGED', 'ZONE', 'CONTROL', 'PROJECTILE'],
     baseStats: {
       maxHp: 800, ad: 24, ap: 62, armor: 18, mr: 30, // [초안]
@@ -187,7 +193,7 @@ export const JOBS: Record<JobId, JobDef> = {
     id: 'ranger',
     name: '궁수',
     tier: 'BASE',
-    summary: '빠른 화살 연사와 긴 사거리로 견제하는 원거리 물리 딜러',
+    summary: '같은 대상을 계속 쏠수록 빨라지는 긴 사거리 지속 딜러 (견제형)',
     tags: ['RANGED', 'PROJECTILE', 'MULTIHIT', 'EXECUTE'],
     baseStats: {
       maxHp: 840, ad: 58, ap: 0, armor: 20, mr: 22, // [초안]
@@ -208,11 +214,11 @@ export const JOBS: Record<JobId, JobDef> = {
     name: '광전사',
     tier: 'REBIRTH',
     promotesFrom: 'vanguard',
-    summary: '잃은 체력만큼 강해지며 도끼를 던지고 줍는 근접 딜러',
+    summary: '체력을 내주고 화력을 얻는 고위험 근접 딜러 — 맞을수록 빨라지고 흡혈로 버틴다 (도박형)',
     tags: ['MELEE', 'VAMP', 'MULTIHIT', 'EXECUTE'],
     baseStats: {
-      maxHp: 1150, ad: 64, ap: 0, armor: 30, mr: 24, // [초안]
-      atkSpd: 1.0,                                   // [초안]
+      maxHp: 1080, ad: 62, ap: 0, armor: 28, mr: 22, // [초안] 전사보다 낮은 대신 피의 광기로 보충
+      atkSpd: 0.95,                                  // [초안]
       moveSpd: 170,
       attackRange: 60,
       primaryAdaptive: 'AD',
@@ -226,11 +232,11 @@ export const JOBS: Record<JobId, JobDef> = {
     name: '강령술사',
     tier: 'REBIRTH',
     promotesFrom: 'arcanist',
-    summary: '저주로 해골을 불러내고 공포 장판으로 묶는 소환사',
+    summary: '본체는 약하고 해골 · 사신 기사가 대신 싸우는 소환사 (간접 딜형)',
     tags: ['SUMMON', 'ZONE', 'CONTROL', 'RANGED'],
     baseStats: {
-      maxHp: 820, ad: 22, ap: 60, armor: 18, mr: 30, // [초안]
-      atkSpd: 0.78,                                  // [초안]
+      maxHp: 760, ad: 20, ap: 56, armor: 16, mr: 28, // [초안] 본체 화력 · 체력을 소환수에 넘김
+      atkSpd: 0.75,                                  // [초안]
       moveSpd: 148,
       attackRange: 290,                              // [초안]
       primaryAdaptive: 'AP',
@@ -238,7 +244,7 @@ export const JOBS: Record<JobId, JobDef> = {
     dash: RANGED_DASH,
     autoAttack: {
       kind: 'PROJECTILE', windupSec: 0.1, projectileSpeedPx: 370, projectileRadiusPx: 6, homingTurnRadPerSec: 1.3,
-      damageType: 'MAGIC', baseDamage: 20, adRatio: 0, apRatio: 0.55,
+      damageType: 'MAGIC', baseDamage: 16, adRatio: 0, apRatio: 0.5,
     },
   },
 
@@ -247,11 +253,11 @@ export const JOBS: Record<JobId, JobDef> = {
     name: '그림자 암살자',
     tier: 'REBIRTH',
     promotesFrom: 'ranger',
-    summary: '분신과 은신으로 등 뒤를 노리는 근접 암살자',
+    summary: '분신 · 은신으로 등 뒤를 노려 한 번에 몰아치는 암살자 — 실패하면 버티기 어렵다 (순간 폭발형)',
     tags: ['MELEE', 'STEALTH', 'MOVE', 'EXECUTE'],
     baseStats: {
-      maxHp: 900, ad: 62, ap: 0, armor: 24, mr: 24, // [초안]
-      atkSpd: 1.1,                                  // [초안]
+      maxHp: 820, ad: 60, ap: 0, armor: 20, mr: 22, // [초안] 궁수와 같은 예산, 배후 습격으로 폭발력
+      atkSpd: 1.0,                                  // [초안]
       moveSpd: 176,
       attackRange: 54,
       primaryAdaptive: 'AD',
@@ -265,4 +271,15 @@ export const JOB_IDS: readonly JobId[] = ['vanguard', 'arcanist', 'ranger', 'ber
 
 export function isRebirthJob(jobId: JobId): boolean {
   return JOBS[jobId].tier === 'REBIRTH';
+}
+
+/**
+ * 기본 스탯 예산 = 물리 기준 유효 체력 × 평타 초당 피해 (패시브 · 스킬 제외).
+ * 환생 직업은 원래 직업 예산을 넘지 않게 맞춘다 (힘 대신 기믹으로 차별화).
+ */
+export function jobStatBudget(jobId: JobId): number {
+  const { baseStats: s, autoAttack: aa } = JOBS[jobId];
+  const effectiveHp = s.maxHp * (1 + s.armor / 100);
+  const hit = aa.baseDamage + aa.adRatio * s.ad + aa.apRatio * s.ap;
+  return effectiveHp * hit * s.atkSpd;
 }

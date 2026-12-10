@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { JOB_PROMOTION_MAP, MATCH_RULES, COMBAT_RULES } from '../src/data/constants';
-import { JOBS, JOB_IDS, SKILL_TAGS, isRebirthJob } from '../src/data/jobs';
+import { JOBS, JOB_IDS, SKILL_TAGS, isRebirthJob, jobStatBudget } from '../src/data/jobs';
+import { JOB_PASSIVES } from '../src/data/skills';
 import { ENGRAVINGS, EngravingTier } from '../src/data/engravings';
 import { COSMETICS, getJobMasteryMilestones } from '../src/data/cosmetics';
 
@@ -54,6 +55,16 @@ describe('직업 데이터', () => {
       expect(isRebirthJob(rebirth)).toBe(true);
       expect(isRebirthJob(base as keyof typeof JOB_PROMOTION_MAP)).toBe(false);
     }
+  });
+
+  it('수평 확장: 환생 직업의 기본 스탯 예산은 원래 직업을 넘지 않는다', () => {
+    for (const [base, rebirth] of Object.entries(JOB_PROMOTION_MAP)) {
+      expect(jobStatBudget(rebirth), `${rebirth} ≤ ${base}`).toBeLessThanOrEqual(jobStatBudget(base as keyof typeof JOB_PROMOTION_MAP) * 1.02);
+    }
+  });
+
+  it('6직업 모두 패시브가 있다', () => {
+    for (const id of JOB_IDS) expect(JOB_PASSIVES[id].jobId).toBe(id);
   });
 
   it('직업 태그는 정의된 SkillTag만 쓰고 COMMON은 쓰지 않는다', () => {
