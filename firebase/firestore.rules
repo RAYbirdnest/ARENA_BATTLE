@@ -19,7 +19,8 @@ rules_version = '2';
 //   grantFateStone        → isFateCharge()
 //   saveSpiritEchoSnapshot / fetchRandomSpiritEcho → /spiritEchoes 규칙
 //
-// [TODO] 표시는 shared 데이터(constants, progression, engravings, cosmetics)를 보고 맞춰야 하는 값이다.
+// [TODO] 표시는 아직 기획이나 다른 코드가 정해지지 않아 확정하지 못한 값이다.
+// 상수 값은 packages/shared의 constants · progression · cosmetics와 같아야 한다.
 // =============================================================================
 
 service cloud.firestore {
@@ -30,11 +31,12 @@ service cloud.firestore {
     function MAX_SOUL_LV() { return 10; }                // PROGRESSION_RULES.MAX_SOUL_LEVEL
     function MAX_MASTERY_LV() { return 10; }             // PROGRESSION_RULES.MAX_MASTERY_LEVEL
     function MAX_OVERFLOW() { return 300; }              // PROGRESSION_RULES.MAX_OVERFLOW_EXP
-    function MAX_MATCH_STONES() { return 900; }          // [TODO] 1위 · 최대 라운드 승 · 광고 2배 기준 상한
-    function MAX_MATCH_EXP() { return 1000; }            // [TODO] calculateMatchExp 최댓값(일일 보너스 + 광고 2배)
-    function MAX_MILESTONE_STONES() { return 1000; }     // [TODO] 숙련도 마일스톤 영혼석 보상 최댓값
-    function ART_COST() { return 450; }                  // [TODO] 해금형 고유 비술 가격(전부 450이 아니면 수정)
-    function MIN_MATCH_INTERVAL_MS() { return 120000; }  // 정산 최소 간격 2분 (한 판 약 5분)
+    function PROMOTION_MASTERY_LV() { return 5; }        // PROGRESSION_RULES.PROMOTION_MASTERY_LEVEL
+    function MAX_MATCH_STONES() { return 900; }          // (200 + 라운드승×15) × 광고 2배, 약 13승까지 — [TODO] shared에 영혼석 정산 함수를 만들면 그 최댓값으로 좁힘
+    function MAX_MATCH_EXP() { return 600; }             // calculateMatchExp 최댓값: (140 + 6승×10) × 일일 1.5 × 광고 2
+    function MAX_MILESTONE_STONES() { return 300; }      // getJobMasteryMilestones 영혼석 최댓값 (Lv.10)
+    function ART_COST() { return 450; }                  // 성소 고유 비술 해금 가격 (가이드 4장)
+    function MIN_MATCH_INTERVAL_MS() { return 120000; }  // 정산 최소 간격 2분 (한 판 5~7분)
     function FATE_CHARGE_COOLDOWN_MS() { return 1800000; } // [TODO] 운명석 충전 쿨타임 30분 — 기획에 맞게 조정
     function CLOCK_SKEW_MS() { return 120000; }          // 클라이언트 Date.now() 오차 허용 ±2분
 
@@ -182,7 +184,7 @@ service cloud.firestore {
     }
 
     // performRebirth(): 영혼 Lv.10에서만, 보상 영혼석은 400/500/600/700/800 고정, 상위 직업은 최대 1개
-    // [TODO] 기본 직업 숙련 Lv.5 조건은 JOB_PROMOTION_MAP을 확인한 뒤 추가 (지금은 "환생 직업 1개까지"만 확인)
+    // 전직은 JOB_PROMOTION_MAP 기준 원래 직업 숙련 Lv.5 이상일 때만 (전사→광전사, 마법사→강령술사, 궁수→암살자)
     function isRebirth() {
       let o = resource.data;
       let n = request.resource.data;
@@ -195,14 +197,18 @@ service cloud.firestore {
         && ((nextCount < 5 && stoneDelta == 300 + nextCount * 100) || (nextCount >= 5 && stoneDelta == 800))
         && o.progression.soulLevel == MAX_SOUL_LV()
         && n.progression.rebirthCount == nextCount
-        // [TODO] executeRebirth()가 다른 필드도 바꾸면 여기에 추가
+        // executeRebirth()가 바꾸는 필드 + 오라 지급(ownedCosmetics)
         && changedIn('progression').hasOnly(['rebirthCount', 'soulLevel', 'soulExp', 'overflowExp',
                                              'unlockedJobs', 'ownedCosmetics'])
-        && n.progression.soulLevel >= 1 && n.progression.soulLevel <= 3
+        // 이월 EXP 최대 300을 1차 환생 곡선(50 · 69 · 88 · 106)에 넣으면 Lv.4까지 오른다
+        && n.progression.soulLevel >= 1 && n.progression.soulLevel <= 4
         && n.progression.soulExp >= 0
         && n.progression.overflowExp >= 0 && n.progression.overflowExp <= MAX_OVERFLOW()
         && addedAtMostOne(o.progression.unlockedJobs, n.progression.unlockedJobs)
         && newJobs.hasOnly(REBIRTH_JOBS())
+        && (!newJobs.hasAny(['berserker']) || o.progression.jobMastery.vanguard.level >= PROMOTION_MASTERY_LV())
+        && (!newJobs.hasAny(['necromancer']) || o.progression.jobMastery.arcanist.level >= PROMOTION_MASTERY_LV())
+        && (!newJobs.hasAny(['shadowblade']) || o.progression.jobMastery.ranger.level >= PROMOTION_MASTERY_LV())
         && n.progression.ownedCosmetics.hasAll(o.progression.ownedCosmetics)
         && newCos.hasOnly(REBIRTH_AURAS())
         && (!('aura_gold' in n.progression.ownedCosmetics) || nextCount >= 3)
@@ -234,7 +240,7 @@ service cloud.firestore {
         && stoneDelta >= 0 && stoneDelta <= MAX_MILESTONE_STONES()
         && changedIn('progression').hasOnly(['ownedCosmetics', 'unlockedEngravings', 'jobMastery'])
         && (nc == oc || appendedOne(oc, nc))
-        // 마일스톤으로 받는 각인은 신화(eng_m..)뿐 — [TODO] engravings.ts ID 규칙 확인
+        // 마일스톤으로 받는 각인은 환생 직업 전용 신화(eng_m08~m10)뿐
         && (ne == oe || (appendedOne(oe, ne) && lastOf(ne).matches('^eng_m[0-9]+$')))
         && changedMastery().size() == 1
         && milestoneStep('vanguard') && milestoneStep('arcanist') && milestoneStep('ranger')
@@ -242,7 +248,7 @@ service cloud.firestore {
     }
 
     // unlockWithSoulStones(): 비술 450, 각인은 ID 접두사로 등급 판별 (eng_r 350 / eng_e 500 / eng_m 700)
-    // [TODO] 각인 ID 규칙(eng_r / eng_e / eng_m + 번호)이 engravings.ts와 맞는지 확인
+    // ID 접두사 규칙은 packages/shared/test/data.test.ts가 지키는지 검사한다
     function artUnlockOk() {
       let o = resource.data;
       let n = request.resource.data;

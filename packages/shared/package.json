@@ -1,0 +1,14 @@
+{
+  "name": "@augmentia/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Augmentia.io 순수 게임 로직 (클라이언트 · 서버 공용, DOM · Phaser · Firebase 의존 없음)",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  }
+}

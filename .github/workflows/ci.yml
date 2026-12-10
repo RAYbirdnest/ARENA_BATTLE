@@ -1,0 +1,31 @@
+# 코드가 GitHub에 올라올 때마다 타입 검사와 단위 테스트를 자동 실행한다.
+# 결과: 저장소 Actions 탭 (초록 체크 = 통과)
+name: 타입 검사 · 테스트
+
+on:
+  push:
+    paths-ignore:
+      - 'firebase/**'
+      - '**.md'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 의존성 설치
+        run: npm ci
+
+      - name: 타입 검사
+        run: npm run typecheck
+
+      - name: 단위 테스트
+        run: npm test

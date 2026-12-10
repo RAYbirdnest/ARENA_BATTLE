@@ -203,6 +203,10 @@ await test('[거부] 정산 영혼석 +99999', async () => {
   const p = await seed(oldProfile());
   await assertFails(userDoc(U).set(settled(p, { stones: 99999, exp: 150, rank: 1 })));
 });
+await test('[거부] 정산 EXP +700 (최대 600)', async () => {
+  const p = await seed(oldProfile());
+  await assertFails(userDoc(U).set(settled(p, { stones: 290, exp: 700, rank: 1 })));
+});
 await test('[거부] 정산 RP +500', async () => {
   const p = await seed(oldProfile());
   const n = settled(p, { stones: 290, exp: 150, rank: 1 });
@@ -264,27 +268,39 @@ await test('[허용] 고유 비술 450에 해금', async () => {
 });
 
 // --- 환생
-function rebirthFrom(p, { stones = 400, addJob = 'berserker' } = {}) {
+function rebirthFrom(p, { stones = 400, addJob = 'berserker', soulLevel = 1, soulExp = p.progression.overflowExp } = {}) {
   const n = clone(p);
   n.economy.soulStones += stones;
   n.progression.rebirthCount = 1;
-  n.progression.soulLevel = 1;
-  n.progression.soulExp = p.progression.overflowExp;
+  n.progression.soulLevel = soulLevel;
+  n.progression.soulExp = soulExp;
   n.progression.overflowExp = 0;
   if (addJob) n.progression.unlockedJobs.push(addJob);
   n.progression.ownedCosmetics.push('aura_silver');
   return n;
 }
-await test('[허용] 영혼 Lv.10에서 1차 환생 (+400, 은빛 오라, 버서커)', async () => {
-  const p = await seed(oldProfile((x) => { x.progression.soulLevel = 10; x.progression.overflowExp = 120; }));
+const lv10 = (x, vanguardLv = 5) => {
+  x.progression.soulLevel = 10;
+  x.progression.jobMastery.vanguard.level = vanguardLv;
+};
+await test('[허용] 영혼 Lv.10 · 전사 숙련 Lv.5에서 1차 환생 (+400, 은빛 오라, 광전사)', async () => {
+  const p = await seed(oldProfile((x) => { lv10(x); x.progression.overflowExp = 40; }));
   await assertSucceeds(userDoc(U).set(rebirthFrom(p)));
 });
+await test('[허용] 이월 EXP 300으로 환생 직후 Lv.4', async () => {
+  const p = await seed(oldProfile((x) => { lv10(x); x.progression.overflowExp = 300; }));
+  await assertSucceeds(userDoc(U).set(rebirthFrom(p, { soulLevel: 4, soulExp: 93 })));
+});
+await test('[거부] 전사 숙련 Lv.1인데 광전사로 전직', async () => {
+  const p = await seed(oldProfile((x) => lv10(x, 1)));
+  await assertFails(userDoc(U).set(rebirthFrom(p)));
+});
 await test('[거부] 영혼 Lv.9에서 환생', async () => {
-  const p = await seed(oldProfile((x) => { x.progression.soulLevel = 9; }));
+  const p = await seed(oldProfile((x) => { lv10(x); x.progression.soulLevel = 9; }));
   await assertFails(userDoc(U).set(rebirthFrom(p)));
 });
 await test('[거부] 환생 보상 영혼석 +9999', async () => {
-  const p = await seed(oldProfile((x) => { x.progression.soulLevel = 10; }));
+  const p = await seed(oldProfile((x) => lv10(x)));
   await assertFails(userDoc(U).set(rebirthFrom(p, { stones: 9999 })));
 });
 
@@ -298,6 +314,13 @@ await test('[허용] 숙련 Lv.3에서 Lv.2 보상 수령', async () => {
   n.economy.soulStones += 100;
   n.progression.jobMastery.vanguard.claimedMilestones.push(2);
   await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 마일스톤 영혼석 +500 (최대 300)', async () => {
+  const p = await seedMasteryLv3();
+  const n = clone(p);
+  n.economy.soulStones += 500;
+  n.progression.jobMastery.vanguard.claimedMilestones.push(2);
+  await assertFails(userDoc(U).set(n));
 });
 await test('[거부] 숙련 Lv.3에서 Lv.5 보상 수령', async () => {
   const p = await seedMasteryLv3();

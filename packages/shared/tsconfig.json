@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // DOM 타입을 빼서 shared에서 window · document를 쓰면 컴파일 에러가 나게 한다 (가이드 규칙 1)
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"]
+}
