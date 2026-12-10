@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { COMBAT_RULES, JobId, SIM } from '../src/data/constants';
 import { JOBS } from '../src/data/jobs';
+import { ARENAS } from '../src/data/arenas';
 import { RingInput } from '../src/domain/ringState';
 import { hasStatus } from '../src/domain/statusEffects';
 import { RingParticipant, RingSimulator } from '../src/simulation/ringSimulator';
@@ -152,18 +153,22 @@ describe('강제 이동 · 지형', () => {
   it('차원문에 들어가면 반대편으로 이동', () => {
     const sim = new RingSimulator({ ringId: 't', round: 1, seed: 3, arenaId: 'rift_observatory', participants: [p(0, 'vanguard'), p(1, 'arcanist')] });
     const u = sim.state.units[0]!;
-    u.x = -160; u.y = -225;
+    // 좌표는 결계 데이터에서 읽는다 (결계 크기를 바꿔도 테스트가 따라간다)
+    const portal = ARENAS.rift_observatory.portals[0]!;
+    u.x = portal.a.x; u.y = portal.a.y + 5;
     sim.step();
-    expect(Math.round(u.x)).toBe(160);
-    expect(Math.round(u.y)).toBe(230);
+    expect(Math.round(u.x)).toBe(portal.b.x);
+    expect(Math.round(u.y)).toBe(portal.b.y);
   });
 
   it('바람길 안에서는 바람 방향으로 밀린다', () => {
     const sim = new RingSimulator({ ringId: 't', round: 1, seed: 3, arenaId: 'cinder_gale_pass', participants: [p(0, 'vanguard'), p(1, 'arcanist')] });
     const u = sim.state.units[0]!;
-    u.x = -110; u.y = 200; // 왼쪽 바람길: 아래 → 위로 분다
+    const lane = ARENAS.cinder_gale_pass.windLanes[0]!; // 왼쪽 바람길: 아래 → 위로 분다
+    const startY = Math.round(lane.from.y * 0.7);
+    u.x = lane.from.x; u.y = startY;
     seconds(sim, 1);
-    expect(u.y).toBeLessThan(200 - 50);
+    expect(u.y).toBeLessThan(startY - 50);
   });
 });
 
