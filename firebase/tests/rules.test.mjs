@@ -96,6 +96,35 @@ function oldProfile(mutate) {
   return p;
 }
 
+// 업적 20종 (shared achievements.ts와 같은 순서)
+const ALL_ACH = ['ach_play_1', 'ach_play_10', 'ach_play_50', 'ach_play_200',
+  'ach_top3_1', 'ach_top3_20', 'ach_win_1', 'ach_win_10', 'ach_win_50',
+  'ach_rating_1300', 'ach_rating_1700', 'ach_rebirth_1', 'ach_rebirth_5',
+  'ach_mastery_5', 'ach_mastery_10', 'ach_jobs_3', 'ach_jobs_6',
+  'ach_eng_5', 'ach_eng_15', 'ach_arts_3'];
+
+// 오래 플레이한 계정: 6직업 숙련 Lv.5, 업적 20개 모두 받음, 각인 · 비술 · 외형 다수
+// 규칙이 가장 많은 값을 따져야 하는 경우라서, 식 평가 한도(1000개)에 여유가 있는지 확인하는 데 쓴다.
+function veteranProfile(mutate) {
+  const p = oldProfile((x) => {
+    x.economy.soulStones = 5000;
+    x.progression.rebirthCount = 5;
+    x.progression.soulLevel = 8;
+    x.progression.unlockedJobs = [...JOBS];
+    for (const j of JOBS) {
+      x.progression.jobMastery[j] = { level: 5, exp: 40, totalExp: 3000, matches: 60, wins: 12, claimedMilestones: [2, 3, 4, 5] };
+    }
+    x.progression.unlockedEngravings = Array.from({ length: 16 }, (_, i) => `eng_r${String(i + 1).padStart(2, '0')}`);
+    x.progression.unlockedArts.push('frost_nova', 'time_rewind', 'soul_chain');
+    x.progression.ownedCosmetics = ['aura_silver', 'aura_gold', 'aura_prismatic', 'title_ach_veteran',
+      'title_ach_champion', 'title_ach_reborn', 'shop_r_cloak_ember', 'title_season_gold'];
+    x.progression.achievements = Object.fromEntries(ALL_ACH.map((id) => [id, Date.now() - 60 * MIN]));
+    x.stats = { matchesPlayed: 360, wins: 72, top3: 150, rating: 1750 };
+  });
+  if (mutate) mutate(p);
+  return p;
+}
+
 // commitMatchResult()와 같은 방식으로 다음 프로필을 만든다
 function settled(prev, { stones, exp, rank, job = 'vanguard', lastLoginAt = Date.now() }) {
   const n = clone(prev);
@@ -360,6 +389,38 @@ await test('[거부] 업적 두 개 한꺼번에', async () => {
   await assertFails(userDoc(U).set(n));
 });
 
+await test('[허용] 무거운 업적: 6직업 Lv.5 · 업적 19개 보유 상태에서 ach_jobs_6 (+칭호)', async () => {
+  const p = await seed(veteranProfile((x) => { delete x.progression.achievements.ach_jobs_6; }));
+  const n = clone(p);
+  n.economy.soulStones += 300;
+  n.progression.achievements.ach_jobs_6 = Date.now();
+  n.progression.ownedCosmetics.push('title_ach_allrounder');
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 새 업적을 받으면서 이미 받은 업적 시각 바꾸기', async () => {
+  const p = await seed(veteranProfile((x) => { delete x.progression.achievements.ach_jobs_6; }));
+  const n = clone(p);
+  n.economy.soulStones += 300;
+  n.progression.achievements.ach_jobs_6 = Date.now();
+  n.progression.achievements.ach_play_1 = Date.now();
+  n.progression.ownedCosmetics.push('title_ach_allrounder');
+  await assertFails(userDoc(U).set(n));
+});
+await test('[허용] 고유 비술 3개 해금 후 ach_arts_3 (+150)', async () => {
+  const p = await seed(oldProfile((x) => { x.progression.unlockedArts.push('frost_nova', 'time_rewind', 'soul_chain'); }));
+  const n = clone(p);
+  n.economy.soulStones += 150;
+  n.progression.achievements.ach_arts_3 = Date.now();
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 목록에 없는 업적(ach_fake_1)', async () => {
+  const p = await seed(oldProfile((x) => { x.stats.matchesPlayed = 1; }));
+  const n = clone(p);
+  n.economy.soulStones += 50;
+  n.progression.achievements.ach_fake_1 = Date.now();
+  await assertFails(userDoc(U).set(n));
+});
+
 // --- 일일 · 주간 과제
 await test('[허용] 과제 처음 받기', async () => {
   const p = await seed(oldProfile());
@@ -401,6 +462,22 @@ await test('[거부] 정산 때 과제 진행 +15', async () => {
   const n = settled(p, { stones: 200, exp: 140, rank: 4 });
   n.quests.weekly[0].progress = 15;
   await assertFails(userDoc(U).set(n));
+});
+
+await test('[허용] 무거운 정산: 과제 6개 모두 진행 + 시즌 최고 RP + 업적 20개 보유', async () => {
+  const p = await seed(veteranProfile((x) => {
+    x.quests = freshQuests();
+    x.season = { id: 1, peakRating: x.stats.rating };
+  }));
+  const n = settled(p, { stones: 290, exp: 210, rank: 1 });
+  n.season.peakRating = n.stats.rating;
+  n.quests.daily[0].progress = 1;
+  n.quests.daily[1].progress = 1;
+  n.quests.daily[2].progress = 7;
+  n.quests.weekly[0].progress = 1;
+  n.quests.weekly[1].progress = 7;
+  n.quests.weekly[2].progress = 1;
+  await assertSucceeds(userDoc(U).set(n));
 });
 
 // --- 시즌

@@ -156,10 +156,10 @@ service cloud.firestore {
     }
 
     // commitMatchResult(): 숙련도는 정확히 한 직업만 한 판 늘어나야 한다
-    function masteryMatchStep(job) {
-      let a = resource.data.progression.jobMastery[job];
-      let b = request.resource.data.progression.jobMastery[job];
-      let winDelta = request.resource.data.stats.wins - resource.data.stats.wins;
+    // om · nm: 이전 · 새 jobMastery. 직업 6개마다 같은 값을 다시 계산하지 않도록 밖에서 넘겨받는다.
+    function masteryMatchStep(om, nm, job, winDelta) {
+      let a = om[job];
+      let b = nm[job];
       return a == b || (
         b.diff(a).affectedKeys().hasOnly(['level', 'exp', 'totalExp', 'matches', 'wins'])
         && b.matches == a.matches + 1
@@ -176,6 +176,8 @@ service cloud.firestore {
       let stoneDelta = n.economy.soulStones - o.economy.soulStones;
       let winDelta = n.stats.wins - o.stats.wins;
       let top3Delta = n.stats.top3 - o.stats.top3;
+      let om = o.progression.jobMastery;
+      let nm = n.progression.jobMastery;
       return changedTop().hasOnly(['lastLoginAt', 'economy', 'progression', 'stats', 'quests', 'season'])
         && questsSettleOk() && seasonSettleOk()
         // 정산 빈도 제한: lastLoginAt은 계속 증가해야 하고 미래일 수 없다 → 2분에 1회 이상 불가
@@ -197,8 +199,9 @@ service cloud.firestore {
         && n.progression.soulExp >= 0
         && n.progression.overflowExp >= o.progression.overflowExp && n.progression.overflowExp <= MAX_OVERFLOW()
         && changedMastery().size() == 1
-        && masteryMatchStep('vanguard') && masteryMatchStep('arcanist') && masteryMatchStep('ranger')
-        && masteryMatchStep('berserker') && masteryMatchStep('necromancer') && masteryMatchStep('shadowblade');
+        && masteryMatchStep(om, nm, 'vanguard', winDelta) && masteryMatchStep(om, nm, 'arcanist', winDelta)
+        && masteryMatchStep(om, nm, 'ranger', winDelta) && masteryMatchStep(om, nm, 'berserker', winDelta)
+        && masteryMatchStep(om, nm, 'necromancer', winDelta) && masteryMatchStep(om, nm, 'shadowblade', winDelta);
     }
 
     // performRebirth(): 영혼 Lv.10에서만, 보상 영혼석은 400/500/600/700/800 고정, 상위 직업은 최대 1개
@@ -330,12 +333,32 @@ service cloud.firestore {
 
     // ---------------------------------------------------------------- 업적 (achievements.ts와 같아야 한다)
     // 조건은 모두 프로필 값으로 검증한다. 보상 받은 업적은 progression.achievements[id] = 받은 시각
-    function ACHIEVEMENT_IDS() {
-      return ['ach_play_1', 'ach_play_10', 'ach_play_50', 'ach_play_200',
-              'ach_top3_1', 'ach_top3_20', 'ach_win_1', 'ach_win_10', 'ach_win_50',
-              'ach_rating_1300', 'ach_rating_1700', 'ach_rebirth_1', 'ach_rebirth_5',
-              'ach_mastery_5', 'ach_mastery_10', 'ach_jobs_3', 'ach_jobs_6',
-              'ach_eng_5', 'ach_eng_15', 'ach_arts_3'];
+    // 규칙은 요청 한 번에 식을 1000개까지만 평가한다. 업적 20개를 매번 다 따지면 한도를 넘기 때문에
+    // 이번에 새로 추가된 업적 하나를 찾아서 그 업적의 조건과 보상만 검사한다.
+    // 정의: id → [판정 값, 목표, 보상 영혼석, 보상 외형('' = 없음)]
+    function ACH_DEFS() {
+      return {
+        'ach_play_1': ['play', 1, 50, ''],
+        'ach_play_10': ['play', 10, 100, ''],
+        'ach_play_50': ['play', 50, 200, ''],
+        'ach_play_200': ['play', 200, 300, 'title_ach_veteran'],
+        'ach_top3_1': ['top3', 1, 50, ''],
+        'ach_top3_20': ['top3', 20, 200, ''],
+        'ach_win_1': ['win', 1, 100, ''],
+        'ach_win_10': ['win', 10, 250, ''],
+        'ach_win_50': ['win', 50, 300, 'title_ach_champion'],
+        'ach_rating_1300': ['rating', 1300, 150, ''],
+        'ach_rating_1700': ['rating', 1700, 300, ''],
+        'ach_rebirth_1': ['rebirth', 1, 100, ''],
+        'ach_rebirth_5': ['rebirth', 5, 300, 'title_ach_reborn'],
+        'ach_mastery_5': ['mastery', 5, 100, ''],
+        'ach_mastery_10': ['mastery', 10, 250, ''],
+        'ach_jobs_3': ['jobs', 3, 200, ''],
+        'ach_jobs_6': ['jobs', 6, 300, 'title_ach_allrounder'],
+        'ach_eng_5': ['eng', 5, 100, ''],
+        'ach_eng_15': ['eng', 15, 250, ''],
+        'ach_arts_3': ['arts', 3, 150, '']
+      };
     }
     function lv5(l) { return l >= 5 ? 1 : 0; }
     function jobsAtLv5(m) {
@@ -346,55 +369,41 @@ service cloud.firestore {
       return m.vanguard.level >= lv || m.arcanist.level >= lv || m.ranger.level >= lv
         || m.berserker.level >= lv || m.necromancer.level >= lv || m.shadowblade.level >= lv;
     }
-    // 이번에 받는 업적이 id면: 조건 충족 · 보상 영혼석 정확 · 보상 외형(있으면) 지급
-    function achOk(added, id, stones, cosmetic, cond) {
-      let o = resource.data;
-      let n = request.resource.data;
-      return !(id in added) || (
-        cond
-        && n.economy.soulStones - o.economy.soulStones == stones
-        && notFuture(n.progression.achievements[id])
-        && (cosmetic == ''
-            ? n.progression.ownedCosmetics == o.progression.ownedCosmetics
-            : (cosmetic in o.progression.ownedCosmetics
-               ? n.progression.ownedCosmetics == o.progression.ownedCosmetics
-               : lastOf(n.progression.ownedCosmetics) == cosmetic))
-      );
+    // achievementValue(metric) >= target 과 같은 판정. 해당하는 종류 하나만 계산한다.
+    function achReached(kind, target, s, p) {
+      return kind == 'play' ? s.matchesPlayed >= target
+        : kind == 'top3' ? s.top3 >= target
+        : kind == 'win' ? s.wins >= target
+        : kind == 'rating' ? s.rating >= target
+        : kind == 'rebirth' ? p.rebirthCount >= target
+        : kind == 'mastery' ? bestMasteryAtLeast(p.jobMastery, target)
+        : kind == 'jobs' ? jobsAtLv5(p.jobMastery) >= target
+        : kind == 'eng' ? p.unlockedEngravings.size() >= target
+        : kind == 'arts' && p.unlockedArts.removeAll(DEFAULT_ARTS()).size() >= target;
     }
     function isAchievementClaim() {
       let o = resource.data;
       let n = request.resource.data;
-      let d = n.progression.achievements.diff(o.progression.achievements);
-      let added = d.addedKeys();
-      let s = n.stats;
-      let p = n.progression;
+      let oa = o.progression.achievements;
+      let na = n.progression.achievements;
+      let oc = o.progression.ownedCosmetics;
+      let nc = n.progression.ownedCosmetics;
+      let newIds = na.keys().removeAll(oa.keys());
+      // 새 업적이 정확히 하나일 때만 정의를 찾는다 (아니면 정의표를 만들지도 않는다)
+      let spec = newIds.size() == 1 ? ACH_DEFS().get(newIds[0], null) : null;
       return changedTop().hasOnly(['economy', 'progression'])
         && changedIn('economy').hasOnly(['soulStones'])
         && changedIn('progression').hasOnly(['achievements', 'ownedCosmetics'])
-        && d.affectedKeys() == added && added.size() == 1
-        && added.hasOnly(ACHIEVEMENT_IDS())
-        && (n.progression.ownedCosmetics == o.progression.ownedCosmetics
-            || appendedOne(o.progression.ownedCosmetics, n.progression.ownedCosmetics))
-        && achOk(added, 'ach_play_1', 50, '', s.matchesPlayed >= 1)
-        && achOk(added, 'ach_play_10', 100, '', s.matchesPlayed >= 10)
-        && achOk(added, 'ach_play_50', 200, '', s.matchesPlayed >= 50)
-        && achOk(added, 'ach_play_200', 300, 'title_ach_veteran', s.matchesPlayed >= 200)
-        && achOk(added, 'ach_top3_1', 50, '', s.top3 >= 1)
-        && achOk(added, 'ach_top3_20', 200, '', s.top3 >= 20)
-        && achOk(added, 'ach_win_1', 100, '', s.wins >= 1)
-        && achOk(added, 'ach_win_10', 250, '', s.wins >= 10)
-        && achOk(added, 'ach_win_50', 300, 'title_ach_champion', s.wins >= 50)
-        && achOk(added, 'ach_rating_1300', 150, '', s.rating >= 1300)
-        && achOk(added, 'ach_rating_1700', 300, '', s.rating >= 1700)
-        && achOk(added, 'ach_rebirth_1', 100, '', p.rebirthCount >= 1)
-        && achOk(added, 'ach_rebirth_5', 300, 'title_ach_reborn', p.rebirthCount >= 5)
-        && achOk(added, 'ach_mastery_5', 100, '', bestMasteryAtLeast(p.jobMastery, 5))
-        && achOk(added, 'ach_mastery_10', 250, '', bestMasteryAtLeast(p.jobMastery, 10))
-        && achOk(added, 'ach_jobs_3', 200, '', jobsAtLv5(p.jobMastery) >= 3)
-        && achOk(added, 'ach_jobs_6', 300, 'title_ach_allrounder', jobsAtLv5(p.jobMastery) >= 6)
-        && achOk(added, 'ach_eng_5', 100, '', p.unlockedEngravings.size() >= 5)
-        && achOk(added, 'ach_eng_15', 250, '', p.unlockedEngravings.size() >= 15)
-        && achOk(added, 'ach_arts_3', 150, '', p.unlockedArts.size() - DEFAULT_ARTS().size() >= 3);
+        // 업적 하나만 새로 추가 (이미 받은 업적의 시각을 바꾸거나 지울 수 없다)
+        && newIds.size() == 1 && na.diff(oa).affectedKeys().size() == 1
+        && spec != null
+        && achReached(spec[0], spec[1], n.stats, n.progression)
+        && n.economy.soulStones - o.economy.soulStones == spec[2]
+        && notFuture(na[newIds[0]])
+        // 보상 외형: 없거나 이미 있으면 외형 목록 그대로, 아니면 그 외형 하나만 추가
+        && ((spec[3] == '' || spec[3] in oc)
+            ? nc == oc
+            : (appendedOne(oc, nc) && lastOf(nc) == spec[3]));
     }
 
     // ---------------------------------------------------------------- 일일 · 주간 과제 (quests.ts와 같아야 한다)
@@ -436,12 +445,13 @@ service cloud.firestore {
         && (n.week == o.week ? n.weekly == o.weekly : freshWeekly(n.weekly));
     }
 
-    // 정산 때 진행도만: 같은 날 · 같은 주, 각 과제 +10 이하, 목표 초과 불가 (과제가 없거나 그대로여도 됨)
+    // 정산 때 진행도만: 같은 날 · 같은 주, 각 과제 +10 이하 (과제가 없거나 그대로여도 됨)
+    // 목표를 넘는지는 보지 않는다. 과제마다 정의표를 다시 만들면 식 1000개 한도를 넘고,
+    // 목표를 넘겨도 보상은 claimQuest 때 정해진 양만 받으며 정산 간격(2분)과 +10 제한이 속도를 막는다.
     function questStep(a, b) {
       return a == b || (b.keys().hasOnly(['id', 'progress', 'claimed'])
         && b.id == a.id && a.claimed == false && b.claimed == false
-        && b.progress > a.progress && b.progress - a.progress <= 10
-        && b.progress <= QUEST_DEFS()[a.id][0]);
+        && b.progress > a.progress && b.progress - a.progress <= 10);
     }
     function questsSettleOk() {
       let o = resource.data;
@@ -460,13 +470,15 @@ service cloud.firestore {
     }
 
     // claimQuest(): 완료한 과제 하나의 claimed를 켜고 정해진 보상만
+    // spec = [목표, 보상]. 바뀐 과제에서만 정의표를 한 번 만든다.
+    function questClaimOk(a, b, stones, spec) {
+      return b.keys().hasOnly(['id', 'progress', 'claimed'])
+        && b.id == a.id && b.progress == a.progress
+        && a.claimed == false && b.claimed == true
+        && a.progress >= spec[0] && stones == spec[1];
+    }
     function questClaimStep(a, b, stones) {
-      return a == b ? 0 : (
-        (b.keys().hasOnly(['id', 'progress', 'claimed'])
-          && b.id == a.id && b.progress == a.progress
-          && a.claimed == false && b.claimed == true
-          && a.progress >= QUEST_DEFS()[a.id][0]
-          && stones == QUEST_DEFS()[a.id][1]) ? 1 : 99);
+      return a == b ? 0 : (questClaimOk(a, b, stones, QUEST_DEFS()[a.id]) ? 1 : 99);
     }
     function isQuestClaim() {
       let o = resource.data;
