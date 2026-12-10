@@ -43,6 +43,13 @@ export const COMBAT_RULES = {
   BARRIER_SHRINK_END_SEC: 40,
   ROUND_TIMEOUT_SEC: 45,
   BARRIER_HEAL_REDUCTION: 0.60,
+  // 라운드 성장 (2라운드부터 라운드마다 누적)
+  ROUND_SCALING_HP: 100,
+  ROUND_SCALING_AD: 5,
+  ROUND_SCALING_AP: 8,         // AP 수치가 AD보다 약 1.67배 크므로 AD 5에 맞춘 값
+  ROUND_SCALING_DEF: 3,
+  /** 조화의 힘 환산비: 공격력 1 = 마력 약 1.67 (각인 · 스크롤 18:30 비율) */
+  ADAPTIVE_AP_PER_AD: 30 / 18,
 } as const;
 
 export const PROGRESSION_RULES = {

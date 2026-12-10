@@ -75,7 +75,8 @@ function updateCombatHud(snap: CompactRingSnapshot, mySlotId: number): void {
   setTxt('cd-dash', fmtCd(d10));  setTxt('mcd-dash', fmtCd(d10));
   setTxt('cd-art', fmtCd(a10));   setTxt('mcd-art', fmtCd(a10));
 
-  if (snap.r !== null) {
+  // r: 승자 슬롯, 진행 중이면 -1 (RTDB가 null을 저장하지 않아 숫자로 바꿈)
+  if (snap.r >= 0) {
     setTxt('txt-status', snap.r === mySlotId ? '🏆 라운드 승리!' : '💀 라운드 패배');
   } else {
     setTxt('txt-status', `⚔️ 전투 ${(snap.t / 20).toFixed(1)}s`);
