@@ -70,7 +70,7 @@ function createUnit(p: RingParticipant, round: number, spawn: { x: number; y: nu
   const stats = computeUnitStats(JOBS[p.jobId].baseStats, round, totals.mods);
   const unit: RingUnitState = {
     slotId: p.slotId, jobId: p.jobId, artId: p.artId, isBot: p.isBot, alive: true,
-    x: spawn.x, y: spawn.y, facingRad: Math.atan2(-spawn.y, -spawn.x),
+    x: spawn.x, y: spawn.y, facingRad: Math.atan2(-spawn.y, -spawn.x), lookRad: Math.atan2(-spawn.y, -spawn.x),
     hp: stats.maxHp, mods: totals.mods, stats,
     shields: [], status: createStatusState(),
     cooldowns: { Q: 0, E: 0, R: 0, DASH: 0, ART: 0 },
@@ -188,6 +188,15 @@ export class RingSimulator {
     s.events = [];
     const ctx = this.ctx;
     const now = s.tick / SIM.TICK_RATE;
+
+    // 0) 바라보는 방향 (시야): 조준 지점이 몸에서 조금이라도 떨어져 있으면 그쪽
+    for (const slot of s.slots) {
+      const unit = s.units[slot];
+      if (!unit?.alive) continue;
+      const ax = unit.input.aimX - unit.x;
+      const ay = unit.input.aimY - unit.y;
+      if (ax * ax + ay * ay > 64) unit.lookRad = Math.atan2(ay, ax);
+    }
 
     // 1) 행동
     for (const slot of s.slots) {

@@ -17,6 +17,7 @@ import { STATUS_FLAG } from '@augmentia/shared/domain/statusEffects';
 import { IMatchTransport, MatchEvent, RingAssignment, Unsubscribe } from '@augmentia/shared/protocol/transport';
 import { MatchPublicState } from '@augmentia/shared/simulation/matchDirector';
 import { InputController } from '../input/InputController';
+import { canSeePoint, canSeeUnit, visionPolygon } from '@augmentia/shared/simulation/vision';
 import { hexToInt, JOB_PALETTES } from './rendering/AssetManifest';
 
 export interface ArenaHooks {
@@ -85,6 +86,19 @@ export class ArenaScene extends Phaser.Scene {
   private pointerWorld: { x: number; y: number } | null = null;
   /** 카메라가 따라가는 지점 · 배율 (부드럽게 보간) */
   private camTarget = { x: 0, y: 0, zoom: 1 };
+  /** 마지막 입력이 마우스였나 (마우스면 마우스 쪽을, 터치면 적 · 이동 방향을 바라본다) */
+  private mouseMode = false;
+
+  // 시야 (전장의 안개)
+  private fogRT!: Phaser.GameObjects.RenderTexture;
+  private fogShape!: Phaser.GameObjects.Graphics;
+  private fogHalf = 0;
+  /** 이번 프레임의 내 시선 방향 (라디안) */
+  private lookRad = 0;
+  /** 안개를 켜는가 (전투 중 · 살아 있을 때) */
+  private fogOn = false;
+  /** 적을 마지막으로 본 곳 (안개에 흐린 표시) */
+  private lastSeenEnemy: { x: number; y: number; at: number } | null = null;
 
   constructor() {
     super('arena');
@@ -151,8 +165,15 @@ export class ArenaScene extends Phaser.Scene {
     this.unitG = this.add.graphics().setDepth(20);
     this.fgG = this.add.graphics().setDepth(30);
     this.uiG = this.add.graphics().setDepth(40);
+    // 안개: 결계 전체를 덮는 어두운 판에서 시야 다각형만 지운다 (지형은 흐리게 보이고, 적 · 투사체는 숨김)
+    this.fogHalf = SIM.ARENA_RADIUS_PX + 160;
+    this.fogRT = this.add.renderTexture(0, 0, this.fogHalf * 2, this.fogHalf * 2).setOrigin(0.5).setDepth(35).setVisible(false);
+    this.fogShape = this.make.graphics({ x: 0, y: 0 }, false);
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      this.pointerWorld = p.wasTouch ? null : { x: p.worldX, y: p.worldY };
+      this.mouseMode = !p.wasTouch;
+    });
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      this.mouseMode = !p.wasTouch;
     });
     this.scale.on('resize', () => this.fitCamera(true));
     this.fitCamera(true);
@@ -160,7 +181,7 @@ export class ArenaScene extends Phaser.Scene {
     this.ready = true;
   }
 
-  /** 화면 짧은 변에 담을 월드 지름: 평소엔 560px(유닛이 크게 보이게), 두 유닛이 멀면 넓힘 */
+  /** 카메라: 내 캐릭터를 중심으로 바라보는 쪽을 조금 더 보여 준다 (상대 위치로 카메라가 움직이면 위치가 새므로) */
   private desiredView(): { x: number; y: number; zoom: number } {
     const w = this.scale.width;
     const h = this.scale.height;
@@ -170,13 +191,12 @@ export class ArenaScene extends Phaser.Scene {
     const short = Math.min(w, usableH);
     const fullDiameter = this.arena.radiusPx * 2 + 70;
     const me = this.curr ? this.unitPos(this.mySlot) : null;
-    const oppSlot = this.opponentSlot();
-    const opp = oppSlot !== null && this.curr && this.isVisible(oppSlot) ? this.unitPos(oppSlot) : null;
     if (!me) return { x: 0, y: portrait ? (h - usableH) / 2 / (short / fullDiameter) : 0, zoom: short / fullDiameter };
-    const focus = opp ? { x: (me.x + opp.x) / 2, y: (me.y + opp.y) / 2 } : me;
-    const span = opp ? Math.hypot(me.x - opp.x, me.y - opp.y) : 0;
-    const diameter = Phaser.Math.Clamp(Math.max(560, span + 300), 560, fullDiameter);
+    // 화면 짧은 변에 담을 월드 지름 (세로 화면은 조금 더 가깝게)
+    const diameter = portrait ? 620 : 760;
     const zoom = short / diameter;
+    const ahead = portrait ? 90 : 150;
+    const focus = { x: me.x + Math.cos(this.lookRad) * ahead, y: me.y + Math.sin(this.lookRad) * ahead };
     // 결계 밖이 너무 많이 보이지 않게 중심을 안쪽으로 당김
     const maxOff = Math.max(0, this.arena.radiusPx + 35 - diameter / 2);
     const len = Math.hypot(focus.x, focus.y);
@@ -207,6 +227,7 @@ export class ArenaScene extends Phaser.Scene {
     const snap = this.curr;
     if (snap && this.ring) {
       const alpha = Phaser.Math.Clamp((performance.now() - this.currAt) / SNAPSHOT_MS, 0, 1);
+      this.updateLook();
       this.drawBarrier(snap.b);
       this.drawCrystals(snap);
       this.drawAreas(snap, time);
@@ -214,8 +235,12 @@ export class ArenaScene extends Phaser.Scene {
       this.drawProjectiles(snap, alpha);
       this.drawUnits(snap, alpha, time);
       this.drawBushesOver();
-      this.drawAim();
+      this.drawFog();
+      this.drawLastSeen(time);
+      if (!this.drawIndicator(snap)) this.drawAim();
     } else {
+      this.fogOn = false;
+      this.fogRT.setVisible(false);
       this.drawBushesOver();
     }
     this.fitCamera(false);
@@ -319,20 +344,131 @@ export class ArenaScene extends Phaser.Scene {
     return { x: u.x, y: u.y };
   }
 
-  /** 적이 보이는가: 은신 · 수풀 (같은 수풀 안이거나 가까우면 보임) */
+  /** 적이 보이는가: 시야(바라보는 방향 · 석주) · 은신 · 수풀. 라운드가 끝났거나 내가 쓰러지면 다 보인다 */
   private isVisible(slot: number): boolean {
     if (slot === this.mySlot) return true;
     const cu = this.curr?.u[slot];
     if (!cu) return false;
     const u = readCompactUnit(cu);
-    if (u.flags & STATUS_FLAG.STEALTH) return false;
+    if (!this.fogOn) return (u.flags & STATUS_FLAG.STEALTH) === 0;
     const me = this.unitPos(this.mySlot);
-    for (const b of this.arena.bushes) {
-      if (Math.hypot(u.x - b.x, u.y - b.y) > b.radiusPx) continue;
-      if (!me) return false;
-      const sameBush = Math.hypot(me.x - b.x, me.y - b.y) <= b.radiusPx;
-      const close = Math.hypot(me.x - u.x, me.y - u.y) <= b.revealRangePx;
-      return sameBush || close;
+    if (!me) return false;
+    return canSeeUnit(this.arena, { x: me.x, y: me.y, lookRad: this.lookRad }, u.x, u.y, (u.flags & STATUS_FLAG.STEALTH) !== 0, SIM.UNIT_RADIUS_PX);
+  }
+
+  /** 적의 물체(투사체 · 장판 · 소환수)가 보이는가. 내 것은 항상 보인다 */
+  private seesPoint(owner: number, x: number, y: number, pad: number): boolean {
+    if (owner === this.mySlot || !this.fogOn) return true;
+    const me = this.unitPos(this.mySlot);
+    if (!me) return true;
+    return canSeePoint(this.arena, me.x, me.y, this.lookRad, x, y, pad);
+  }
+
+  /** 내 시선: 마우스면 마우스 쪽, 터치면 보이는 적 → 바라보는 방향 (입력이 서버로 보내는 조준과 같은 규칙) */
+  private updateLook(): void {
+    const me = this.unitPos(this.mySlot);
+    const cu = this.curr?.u[this.mySlot];
+    const alive = cu ? readCompactUnit(cu).hp > 0 : false;
+    this.fogOn = !!me && alive && (this.curr?.r ?? 0) < 0;
+    if (!me || !cu) return;
+    if (this.mouseMode) {
+      const p = this.input.activePointer;
+      const w = this.cameras.main.getWorldPoint(p.x, p.y);
+      this.pointerWorld = { x: w.x, y: w.y };
+      if (Math.hypot(w.x - me.x, w.y - me.y) > 8) this.lookRad = Math.atan2(w.y - me.y, w.x - me.x);
+      return;
+    }
+    this.pointerWorld = null;
+    const oppSlot = this.opponentSlot();
+    const opp = oppSlot !== null ? this.unitPos(oppSlot) : null;
+    if (opp && oppSlot !== null && this.lastSeenEnemy && this.time.now - this.lastSeenEnemy.at < 120) {
+      this.lookRad = Math.atan2(opp.y - me.y, opp.x - me.x);
+    } else {
+      this.lookRad = readCompactUnit(cu).facingRad;
+    }
+  }
+
+  private drawFog(): void {
+    const rt = this.fogRT;
+    const me = this.unitPos(this.mySlot);
+    if (!this.fogOn || !me) {
+      rt.setVisible(false);
+      return;
+    }
+    const poly = visionPolygon(this.arena, me.x, me.y, this.lookRad);
+    const g = this.fogShape;
+    g.clear();
+    g.fillStyle(0xffffff, 1);
+    g.beginPath();
+    g.moveTo(poly[0] ?? me.x, poly[1] ?? me.y);
+    for (let i = 2; i < poly.length; i += 2) g.lineTo(poly[i] ?? 0, poly[i + 1] ?? 0);
+    g.closePath();
+    g.fillPath();
+    rt.setVisible(true);
+    rt.clear();
+    rt.fill(0x05060a, 0.72);
+    rt.erase(g, this.fogHalf, this.fogHalf);
+  }
+
+  /** 안개 속으로 사라진 적: 마지막으로 본 곳에 2.5초 동안 흐린 표시 */
+  private drawLastSeen(time: number): void {
+    const oppSlot = this.opponentSlot();
+    if (oppSlot === null) return;
+    const opp = this.unitPos(oppSlot);
+    if (opp && this.isVisible(oppSlot)) {
+      this.lastSeenEnemy = { x: opp.x, y: opp.y, at: time };
+      return;
+    }
+    const ls = this.lastSeenEnemy;
+    if (!ls || !this.fogOn) return;
+    const age = time - ls.at;
+    if (age > 2500) return;
+    const a = 0.55 * (1 - age / 2500);
+    const g = this.uiG;
+    g.lineStyle(2, ENEMY_COLOR, a);
+    for (let i = 0; i < 12; i += 2) {
+      g.beginPath();
+      g.arc(ls.x, ls.y, SIM.UNIT_RADIUS_PX + 4, (i * Math.PI) / 6, ((i + 1) * Math.PI) / 6);
+      g.strokePath();
+    }
+    g.fillStyle(ENEMY_COLOR, a).fillCircle(ls.x, ls.y, 2.5);
+  }
+
+  /** 스킬 조준 중이면 범위를 그린다 (그렸으면 true) */
+  private drawIndicator(snap: CompactRingSnapshot): boolean {
+    const pv = this.opts?.inputCtrl.aimPreview();
+    const meCu = snap.u[this.mySlot];
+    const me = this.unitPos(this.mySlot);
+    if (!pv || !me || !meCu) return false;
+    const u = readCompactUnit(meCu);
+    const cd = pv.slot === 'ART' ? u.cooldownSec.ART : u.cooldownSec[pv.slot];
+    const color = pv.cancelling ? 0x95a5a6 : cd > 0 ? 0xff6b6b : 0x7fd1ff;
+    const g = this.uiG;
+    const ind = pv.indicator;
+    const ang = Math.atan2(pv.point.y - me.y, pv.point.x - me.x);
+    const cos = Math.cos(ang);
+    const sin = Math.sin(ang);
+    if (ind.kind === 'LINE') {
+      const hw = Math.max(6, ind.width / 2);
+      const pts = [
+        { x: me.x - sin * hw, y: me.y + cos * hw },
+        { x: me.x + cos * ind.length - sin * hw, y: me.y + sin * ind.length + cos * hw },
+        { x: me.x + cos * ind.length + sin * hw, y: me.y + sin * ind.length - cos * hw },
+        { x: me.x + sin * hw, y: me.y - cos * hw },
+      ];
+      g.fillStyle(color, 0.16).fillPoints(pts, true);
+      g.lineStyle(2, color, 0.7).strokePoints(pts, true);
+    } else if (ind.kind === 'POINT') {
+      const d = Math.min(ind.range, Math.hypot(pv.point.x - me.x, pv.point.y - me.y));
+      const tx = me.x + cos * d;
+      const ty = me.y + sin * d;
+      g.lineStyle(2, color, 0.3).strokeCircle(me.x, me.y, ind.range);
+      g.lineStyle(2, color, 0.45).lineBetween(me.x, me.y, tx, ty);
+      g.fillStyle(color, 0.2).fillCircle(tx, ty, ind.radius);
+      g.lineStyle(2, color, 0.85).strokeCircle(tx, ty, ind.radius);
+    } else {
+      g.fillStyle(color, 0.14).fillCircle(me.x, me.y, ind.radius);
+      g.lineStyle(2, color, 0.8).strokeCircle(me.x, me.y, ind.radius);
     }
     return true;
   }
@@ -440,6 +576,7 @@ export class ArenaScene extends Phaser.Scene {
   private drawAreas(snap: CompactRingSnapshot, time: number): void {
     const g = this.dynG;
     for (const [, owner = -1, , x = 0, y = 0, radius = 0, delay10 = 0] of snap.a) {
+      if (!this.seesPoint(owner, x, y, radius)) continue;
       const c = this.teamColor(owner);
       if (delay10 > 0) {
         // 예고: 테두리 + 안쪽이 차오름
@@ -456,6 +593,7 @@ export class ArenaScene extends Phaser.Scene {
   private drawEntities(snap: CompactRingSnapshot): void {
     const g = this.dynG;
     for (const e of decodeEntities(snap.z)) {
+      if (!this.seesPoint(e.ownerSlot, e.x, e.y, e.type === 'CURSE_ZONE' ? e.radiusOrHp : 14)) continue;
       const c = this.teamColor(e.ownerSlot);
       switch (e.type) {
         case 'AXE_PICKUP':
@@ -494,7 +632,8 @@ export class ArenaScene extends Phaser.Scene {
     for (const p of this.prev?.p ?? []) prevById.set(p[0] ?? -1, p);
     for (const p of snap.p) {
       const [id = 0, owner = -1, kind = 1, x = 0, y = 0, deg = 0] = p;
-      // 숨어 있는 적이 쏜 투사체도 그린다 (보고 피할 수 있어야 하므로)
+      // 적 투사체는 내 시야 안에 들어와야 보인다
+      if (!this.seesPoint(owner, x, y, 6)) continue;
       const pv = prevById.get(id);
       const px = pv ? Phaser.Math.Linear(pv[3] ?? x, x, alpha) : x;
       const py = pv ? Phaser.Math.Linear(pv[4] ?? y, y, alpha) : y;

@@ -1,4 +1,5 @@
 import { SIM } from '../data/constants';
+import { canSeeUnit } from './vision';
 import { ARCANE_ARTS } from '../data/arcaneArts';
 import { ENGRAVINGS } from '../data/engravings';
 import { getJobSkills, SkillDef, SkillSlot } from '../data/skills';
@@ -46,7 +47,9 @@ export function handleCast(ctx: SimContext, unit: RingUnitState, action: CastAct
 
   let { aimX, aimY } = action;
   const opp = opponentOf(ctx, unit.slotId);
-  if (action.quickTap && opp?.alive && !isStealthed(opp.status)) {
+  // 모바일 자동 조준: 보이는 적에게만 (안개 속 적을 자동으로 맞히지 않게)
+  if (action.quickTap && opp?.alive
+      && canSeeUnit(ctx.arena, { x: unit.x, y: unit.y, lookRad: unit.lookRad ?? unit.facingRad }, opp.x, opp.y, isStealthed(opp.status), SIM.UNIT_RADIUS_PX)) {
     aimX = opp.x;
     aimY = opp.y;
   }

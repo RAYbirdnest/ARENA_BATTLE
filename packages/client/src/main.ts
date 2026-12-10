@@ -45,6 +45,7 @@ let activeTransport: IMatchTransport | null = null;
 let activeInput: InputController | null = null;
 let unbindAudio: (() => void) | null = null;
 let lastState: MatchPublicState | null = null;
+let currentJob: JobId = 'vanguard';
 
 const setTxt = (id: string, text: string) => {
   const el = document.getElementById(id);
@@ -95,10 +96,12 @@ function setSlotTip(key: 'q' | 'e' | 'r' | 'dash' | 'art', mobileSlot: string, t
 
 function setArtName(artId: keyof typeof ARCANE_ARTS): void {
   setTxt('nm-art', ARCANE_ARTS[artId]?.name ?? '비술');
+  activeInput?.setLoadout(currentJob, artId);
   setSlotTip('art', 'ART', artTip(artId));
 }
 
 function setSkillNames(jobId: JobId, artId: keyof typeof ARCANE_ARTS): void {
+  currentJob = jobId;
   const skills = getJobSkills(jobId);
   setTxt('nm-q', skills.Q.name);
   setTxt('nm-e', skills.E.name);

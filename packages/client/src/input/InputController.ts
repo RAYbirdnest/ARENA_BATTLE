@@ -2,8 +2,9 @@
 // 전투 입력 → RingInput (20Hz 전송)
 //
 // PC:     WASD · 방향키 이동, 마우스 조준, Q · E · R 스킬, Space 대쉬, F 고유 비술
-//         스킬은 누르는 즉시 마우스 위치로 시전 (빠른 시전)
-// 모바일: 왼쪽 조이스틱 이동, 오른쪽 버튼은 가장 가까운 적에게 자동 조준(quickTap)
+//         스킬 키를 누르고 있으면 범위가 보이고, 떼면 마우스 쪽으로 시전 (Esc · 우클릭: 취소)
+// 모바일: 왼쪽 조이스틱 이동. 스킬 버튼을 끌면 방향 · 거리를 정해 범위를 보며 조준하고 떼면 시전,
+//         끌지 않고 톡 누르면 보이는 적에게 자동 조준(quickTap), 위쪽 ✕로 끌어다 놓으면 취소
 //
 // 월드 좌표 변환 · 내 위치 · 적 위치는 ArenaScene이 setWorldBridge로 알려 준다.
 // =============================================================================
@@ -11,8 +12,31 @@
 import { SIM } from '@augmentia/shared/data/constants';
 import { RingAction } from '@augmentia/shared/domain/ringState';
 import { IMatchTransport } from '@augmentia/shared/protocol/transport';
+import { JobId } from '@augmentia/shared/data/constants';
+import { ArcaneArtId } from '@augmentia/shared/data/arcaneArts';
+import { CastSlot, Indicator, indicatorFor, indicatorReach } from '../engine/skillIndicators';
 
-type CastSlot = 'Q' | 'E' | 'R' | 'ART';
+const isCastSlot = (v: string | undefined): v is CastSlot => v === 'Q' || v === 'E' || v === 'R' || v === 'ART';
+/** 모바일: 이만큼(px) 안에서 떼면 톡 누른 것(자동 조준) */
+const TOUCH_DEAD_PX = 16;
+/** 모바일: 이만큼 끌면 사거리 끝 */
+const TOUCH_FULL_DRAG_PX = 100;
+
+type Aiming =
+  | { slot: CastSlot; source: 'key'; code: string }
+  | { slot: CastSlot; source: 'touch'; pointerId: number; ox: number; oy: number; dx: number; dy: number; overCancel: boolean };
+
+/** 화면에 그릴 조준 미리보기 */
+export interface AimPreview {
+  slot: CastSlot;
+  indicator: Indicator;
+  /** 조준 지점 (월드) */
+  point: { x: number; y: number };
+  /** 모바일에서 끌지 않은 상태 (떼면 자동 조준) */
+  quick: boolean;
+  /** 취소 칸 위에 있음 */
+  cancelling: boolean;
+}
 
 export interface WorldBridge {
   /** 브라우저 화면 좌표 → 결계 월드 좌표 */
@@ -39,9 +63,20 @@ export class InputController {
   private lastMoveDir = { x: 1, y: 0 };
   private bridge: WorldBridge | null = null;
   private sendTimer: number;
+  private aiming: Aiming | null = null;
+  private jobId: JobId = 'vanguard';
+  private artId: ArcaneArtId = 'blink';
+  private cancelEl: HTMLDivElement;
   private cleanups: (() => void)[] = [];
 
   constructor(private readonly transport: IMatchTransport) {
+    this.cancelEl = (document.getElementById('aim-cancel') as HTMLDivElement | null) ?? (() => {
+      const el = document.createElement('div');
+      el.id = 'aim-cancel';
+      el.textContent = '✕ 취소';
+      document.body.appendChild(el);
+      return el;
+    })();
     this.bindKeyboard();
     this.bindPointer();
     this.bindTouchControls();
@@ -52,15 +87,35 @@ export class InputController {
     this.bridge = bridge;
   }
 
+  /** 범위 표시에 쓰는 직업 · 비술 */
+  setLoadout(jobId: JobId, artId: ArcaneArtId): void {
+    this.jobId = jobId;
+    this.artId = artId;
+  }
+
+  /** 지금 조준 중인 스킬의 범위 미리보기 (없으면 null) */
+  aimPreview(): AimPreview | null {
+    const a = this.aiming;
+    if (!a || !this.enabled) return null;
+    const indicator = indicatorFor(this.jobId, this.artId, a.slot);
+    if (a.source === 'key') return { slot: a.slot, indicator, point: this.aimPoint(false), quick: false, cancelling: false };
+    const quick = Math.hypot(a.dx, a.dy) < TOUCH_DEAD_PX;
+    return { slot: a.slot, indicator, point: quick ? this.quickPoint(indicator) : this.dragPoint(a, indicator), quick, cancelling: a.overCancel };
+  }
+
   /** 전투 중에만 켠다 (정비 · 결과 화면에서는 입력을 보내지 않음) */
   setEnabled(on: boolean): void {
     if (this.enabled === on) return;
     this.enabled = on;
     this.pending = [];
-    if (!on) this.held.clear();
+    if (!on) {
+      this.held.clear();
+      this.cancelAim();
+    }
   }
 
   destroy(): void {
+    this.cancelAim();
     window.clearInterval(this.sendTimer);
     for (const off of this.cleanups) off();
     this.cleanups = [];
@@ -91,17 +146,35 @@ export class InputController {
       if (e.repeat) return;
       const cast = KEY_TO_CAST[e.code];
       if (cast) {
-        this.queueCast(cast, false);
+        // 누르고 있는 동안 범위 표시 (다른 스킬 키를 누르면 그 스킬로 바뀜)
+        this.aiming = { slot: cast, source: 'key', code: e.code };
         e.preventDefault();
       } else if (e.code === 'Space') {
         this.queueDash();
         e.preventDefault();
+      } else if (e.code === 'Escape') {
+        this.cancelAim();
       }
     });
     this.on(window, 'keyup', (e) => {
       this.held.delete(e.code);
+      const a = this.aiming;
+      if (a?.source === 'key' && a.code === e.code) {
+        this.aiming = null;
+        if (this.enabled) this.queueCast(a.slot, false);
+      }
     });
-    this.on(window, 'blur', () => this.held.clear());
+    this.on(window, 'blur', () => {
+      this.held.clear();
+      this.cancelAim();
+    });
+    // 우클릭: 조준 취소
+    this.on(window, 'contextmenu', (e) => {
+      if (this.aiming) {
+        e.preventDefault();
+        this.cancelAim();
+      }
+    });
   }
 
   private bindPointer(): void {
@@ -111,6 +184,7 @@ export class InputController {
     this.on(window, 'pointerdown', (e) => {
       document.body.classList.toggle('input-touch', e.pointerType === 'touch');
       document.body.classList.toggle('input-pc', e.pointerType !== 'touch');
+      if (e.pointerType === 'mouse' && e.button === 2 && this.aiming) this.cancelAim();
     });
   }
 
@@ -160,10 +234,71 @@ export class InputController {
         e.preventDefault();
         if (!this.enabled) return;
         const slot = btn.dataset.skillSlot;
-        if (slot === 'DASH') this.queueDash();
-        else if (slot === 'Q' || slot === 'E' || slot === 'R' || slot === 'ART') this.queueCast(slot, true);
+        if (slot === 'DASH') {
+          this.queueDash();
+          return;
+        }
+        if (!isCastSlot(slot)) return;
+        const r = btn.getBoundingClientRect();
+        this.aiming = { slot, source: 'touch', pointerId: e.pointerId, ox: r.left + r.width / 2, oy: r.top + r.height / 2, dx: 0, dy: 0, overCancel: false };
+        try {
+          btn.setPointerCapture(e.pointerId);
+        } catch {
+          /* 캡처를 못 하면 버튼 밖으로 끌 때 놓칠 수 있다 */
+        }
+      });
+      this.on(btn, 'pointermove', (e) => {
+        const a = this.aiming;
+        if (a?.source !== 'touch' || a.pointerId !== e.pointerId) return;
+        a.dx = e.clientX - a.ox;
+        a.dy = e.clientY - a.oy;
+        const dragging = Math.hypot(a.dx, a.dy) >= TOUCH_DEAD_PX;
+        const cr = this.cancelEl.getBoundingClientRect();
+        a.overCancel = dragging && e.clientX >= cr.left && e.clientX <= cr.right && e.clientY >= cr.top && e.clientY <= cr.bottom;
+        this.cancelEl.classList.toggle('show', dragging);
+        this.cancelEl.classList.toggle('hot', a.overCancel);
+        e.preventDefault();
+      });
+      this.on(btn, 'pointerup', (e) => {
+        const a = this.aiming;
+        if (a?.source !== 'touch' || a.pointerId !== e.pointerId) return;
+        this.cancelAim();
+        if (!this.enabled || a.overCancel) return;
+        if (Math.hypot(a.dx, a.dy) < TOUCH_DEAD_PX) {
+          this.queueCast(a.slot, true); // 톡: 자동 조준
+          return;
+        }
+        const p = this.dragPoint(a, indicatorFor(this.jobId, this.artId, a.slot));
+        this.pending.push({ kind: 'CAST', slot: a.slot, aimX: Math.round(p.x), aimY: Math.round(p.y), quickTap: false });
+      });
+      this.on(btn, 'pointercancel', (e) => {
+        const a = this.aiming;
+        if (a?.source === 'touch' && a.pointerId === e.pointerId) this.cancelAim();
       });
     });
+  }
+
+  private cancelAim(): void {
+    this.aiming = null;
+    this.cancelEl.classList.remove('show', 'hot');
+  }
+
+  /** 모바일 드래그 → 월드 조준 지점: 방향은 끈 방향, 땅 찍기 스킬은 끈 거리만큼 사거리 안에서 */
+  private dragPoint(a: Extract<Aiming, { source: 'touch' }>, ind: Indicator): { x: number; y: number } {
+    const me = this.bridge?.myPosition() ?? { x: 0, y: 0 };
+    const len = Math.hypot(a.dx, a.dy) || 1;
+    const reach = indicatorReach(ind) || 120;
+    const frac = ind.kind === 'POINT' ? Math.min(1, len / TOUCH_FULL_DRAG_PX) : 1;
+    return { x: me.x + (a.dx / len) * reach * frac, y: me.y + (a.dy / len) * reach * frac };
+  }
+
+  /** 모바일 톡 누르기의 미리보기 지점: 보이는 적, 없으면 이동 방향 */
+  private quickPoint(ind: Indicator): { x: number; y: number } {
+    const enemy = this.bridge?.enemyPosition() ?? null;
+    if (enemy) return enemy;
+    const me = this.bridge?.myPosition() ?? { x: 0, y: 0 };
+    const reach = indicatorReach(ind) || 120;
+    return { x: me.x + this.lastMoveDir.x * reach, y: me.y + this.lastMoveDir.y * reach };
   }
 
   // ---------------------------------------------------------------- 행동 만들기

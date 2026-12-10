@@ -114,6 +114,8 @@ export interface RingUnitState {
   x: number;
   y: number;
   facingRad: number;
+  /** 바라보는(조준) 방향 — 시야 부채꼴의 중심. 입력의 조준 지점으로 매 틱 갱신 (없으면 facingRad) */
+  lookRad?: number;
   hp: number;
   /** 각인 · 무구 · 스크롤 합산 보정 (라운드 시작 시 고정) */
   mods: StatModifiers;

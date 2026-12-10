@@ -172,3 +172,30 @@ body:not(.in-match) #ring-banner { display: none; }
   #hud-top { font-size: 11px; gap: 6px; padding: 4px 8px; }
   #hud-top .hud-btn { padding: 2px 6px; font-size: 11px; }
 }
+
+/* 모바일 스킬 드래그 조준: 여기로 끌어다 놓으면 취소 */
+#aim-cancel {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%) scale(0.9);
+  z-index: 60;
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: rgba(20, 22, 32, 0.85);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  color: #e6e9f2;
+  font-weight: 700;
+  font-size: 15px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s, transform 0.12s, background 0.12s;
+}
+#aim-cancel.show {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+}
+#aim-cancel.hot {
+  background: rgba(255, 71, 87, 0.9);
+  border-color: #fff;
+}

@@ -1,6 +1,7 @@
 import { COMBAT_RULES, SIM } from '../data/constants';
 import { JOBS } from '../data/jobs';
 import { canAttack, isStealthed } from '../domain/statusEffects';
+import { canSeePoint, canSeeUnit } from './vision';
 import { ACTION_CODE, RingProjectile, RingUnitState } from '../domain/ringState';
 import { MinionEntity } from '../domain/ringEntities';
 import { breakStealth, dealDamage, hurtMinion, rawDamage, rollCrit } from './damage';
@@ -34,12 +35,17 @@ type AutoTarget =
 export function findAutoTarget(ctx: SimContext, unit: RingUnitState): AutoTarget | null {
   const reach = unit.stats.attackRange + UNIT_R * 2;
   const opp = opponentOf(ctx, unit.slotId);
-  if (opp?.alive && !isStealthed(opp.status) && dist(unit.x, unit.y, opp.x, opp.y) <= reach) {
+  // 보이는 적만 자동으로 노린다 (석주 뒤 · 시야 밖 · 수풀 · 은신)
+  const viewer = { x: unit.x, y: unit.y, lookRad: unit.lookRad ?? unit.facingRad };
+  if (opp?.alive && dist(unit.x, unit.y, opp.x, opp.y) <= reach
+      && canSeeUnit(ctx.arena, viewer, opp.x, opp.y, isStealthed(opp.status), UNIT_R)) {
     return { kind: 'UNIT', id: opp.slotId, x: opp.x, y: opp.y };
   }
   for (const e of ctx.state.entities.list) {
     if ((e.type === 'SKELETON' || e.type === 'DEATH_KNIGHT') && e.ownerSlot !== unit.slotId && e.hp > 0) {
-      if (dist(unit.x, unit.y, e.x, e.y) <= reach) return { kind: 'ENTITY', id: e.id, x: e.x, y: e.y };
+      if (dist(unit.x, unit.y, e.x, e.y) <= reach && canSeePoint(ctx.arena, viewer.x, viewer.y, viewer.lookRad, e.x, e.y, UNIT_R)) {
+        return { kind: 'ENTITY', id: e.id, x: e.x, y: e.y };
+      }
     }
   }
   for (const c of ctx.state.hazard.crystals) {

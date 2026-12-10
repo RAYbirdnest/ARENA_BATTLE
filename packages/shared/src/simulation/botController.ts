@@ -6,6 +6,8 @@ import { canCast, isStealthed } from '../domain/statusEffects';
 import { RingAction, RingInput, RingState, RingUnitState } from '../domain/ringState';
 import { chance, createRng, nextFloat, RngState } from '../domain/rng';
 import { dist, normalize } from './geometry';
+import { ARENAS } from '../data/arenas';
+import { canSeeUnit } from './vision';
 
 // =============================================================================
 // AI 봇 · 영혼 잔상 전투 브레인
@@ -25,12 +27,15 @@ const PROFILE: Record<BotDifficulty, { thinkEveryTicks: number; aimErrorPx: numb
 };
 
 const LOW_HP_ART = 0.4;
+/** 시야에서 놓친 상대의 마지막 위치를 기억하는 시간 */
+const MEMORY_SEC = 4;
 
 export class BotBrain {
   private seq = 0;
   private rng: RngState;
   private strafeSign = 1;
   private last: RingInput;
+  private lastSeen: { x: number; y: number; tick: number } | null = null;
 
   constructor(readonly slotId: number, seed: number, readonly difficulty: BotDifficulty = 'NORMAL') {
     this.rng = createRng(seed ^ (slotId * 0x9e3779b1));
@@ -59,15 +64,30 @@ export class BotBrain {
     const p = PROFILE[this.difficulty];
     const job = JOBS[me.jobId];
     const melee = job.dash.type === 'MELEE';
-    const visible = opp.alive && !isStealthed(opp.status);
-    const d = dist(me.x, me.y, opp.x, opp.y);
-    const aimX = opp.x + (nextFloat(this.rng) - 0.5) * 2 * p.aimErrorPx;
-    const aimY = opp.y + (nextFloat(this.rng) - 0.5) * 2 * p.aimErrorPx;
+    // 시야: 보이는 상대만 노리고, 놓치면 마지막으로 본 곳으로 가서 그쪽을 바라본다 (사람과 같은 안개 규칙)
+    const look = me.lookRad ?? me.facingRad;
+    const arena = ARENAS[state.arenaId] ?? ARENAS.sanctuary_courtyard;
+    const visible = opp.alive && canSeeUnit(arena, { x: me.x, y: me.y, lookRad: look }, opp.x, opp.y, isStealthed(opp.status), SIM.UNIT_RADIUS_PX);
+    if (visible) this.lastSeen = { x: opp.x, y: opp.y, tick: state.tick };
+    else if (this.lastSeen && dist(me.x, me.y, this.lastSeen.x, this.lastSeen.y) < 40) this.lastSeen = null; // 가 봤는데 없음
+    const memory = this.lastSeen && state.tick - this.lastSeen.tick < SIM.TICK_RATE * MEMORY_SEC ? this.lastSeen : null;
+    const known = visible ? { x: opp.x, y: opp.y } : memory;
+    const d = known ? dist(me.x, me.y, known.x, known.y) : Infinity;
+    let aimX: number;
+    let aimY: number;
+    if (known) {
+      aimX = known.x + (nextFloat(this.rng) - 0.5) * 2 * p.aimErrorPx;
+      aimY = known.y + (nextFloat(this.rng) - 0.5) * 2 * p.aimErrorPx;
+    } else {
+      // 둘러보기: 바라보는 방향을 조금씩 돌린다
+      aimX = me.x + Math.cos(look + 0.5) * 200;
+      aimY = me.y + Math.sin(look + 0.5) * 200;
+    }
     const actions: RingAction[] = [];
 
-    // 이동 목표
-    let tx = visible ? opp.x : 0;
-    let ty = visible ? opp.y : 0;
+    // 이동 목표: 보이거나 기억하는 상대, 없으면 결계 중앙
+    let tx = known ? known.x : 0;
+    let ty = known ? known.y : 0;
     const crystal = state.hazard.crystals.reduce<{ x: number; y: number; d: number } | null>((best, c) => {
       const cd = dist(me.x, me.y, c.x, c.y);
       return !best || cd < best.d ? { x: c.x, y: c.y, d: cd } : best;
@@ -119,7 +139,8 @@ export class BotBrain {
     // 비술: HP가 낮을 때
     if (me.cooldowns.ART <= 0 && me.hp < me.stats.maxHp * LOW_HP_ART && actions.length === 0) {
       const art = ARCANE_ARTS[me.artId];
-      const away = normalize(me.x - opp.x, me.y - opp.y);
+      const from = known ?? { x: me.x + Math.cos(look) * 100, y: me.y + Math.sin(look) * 100 };
+      const away = normalize(me.x - from.x, me.y - from.y);
       const point = art.effect.kind === 'TELEPORT' || art.effect.kind === 'REWIND'
         ? { x: me.x + away.x * 200, y: me.y + away.y * 200 }
         : { x: aimX, y: aimY };
