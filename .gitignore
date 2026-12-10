@@ -1,0 +1,22 @@
+# 의존성 · 빌드 결과
+node_modules/
+dist/
+
+# Firebase 설정값 (packages/client/.env.local) — 저장소에 올리지 않는다
+.env
+.env.local
+.env.*.local
+
+# Firebase CLI · 에뮬레이터 로그와 캐시
+.firebase/
+firebase-debug.log
+firestore-debug.log
+database-debug.log
+ui-debug.log
+*.log
+
+# OS · 에디터
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
