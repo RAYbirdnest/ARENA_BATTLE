@@ -1,0 +1,353 @@
+rules_version = '2';
+
+// =============================================================================
+// Augmentia.io — Firestore 보안 규칙 (Firebase 단계 초안)
+//
+// 전제: 서버가 없는 단계라서 클라이언트가 직접 프로필을 쓴다.
+//       이 규칙은 "완벽한 검증"이 아니라 "한 번의 쓰기로 바꿀 수 있는 폭"을 제한한다.
+//       (예: 정산 1회에 영혼석 +900 초과 불가, 정산은 2분에 1회, RP 변동 -40~+48)
+//       Colyseus 전환 후에는 economy / progression / stats 쓰기를 서버(Admin SDK) 전용으로 바꾼다.
+//
+// UserProfileRepository.ts의 작업과 1:1로 대응한다.
+//   loadOrCreateProfile   → validCreate()
+//   reserveNickname       → isNicknameChange() + /nicknames 규칙
+//   saveLoadout           → isLoadoutChange()
+//   commitMatchResult     → isMatchSettlement()
+//   performRebirth        → isRebirth()
+//   claimMasteryMilestone → isMilestoneClaim()
+//   unlockWithSoulStones  → isSoulStoneUnlock()
+//   grantFateStone        → isFateCharge()
+//   saveSpiritEchoSnapshot / fetchRandomSpiritEcho → /spiritEchoes 규칙
+//
+// [TODO] 표시는 shared 데이터(constants, progression, engravings, cosmetics)를 보고 맞춰야 하는 값이다.
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------- 상수
+    function MAX_FATE() { return 3; }                    // MATCH_RULES.MAX_FATE_STONES
+    function MAX_SOUL_LV() { return 10; }                // PROGRESSION_RULES.MAX_SOUL_LEVEL
+    function MAX_MASTERY_LV() { return 10; }             // PROGRESSION_RULES.MAX_MASTERY_LEVEL
+    function MAX_OVERFLOW() { return 300; }              // PROGRESSION_RULES.MAX_OVERFLOW_EXP
+    function MAX_MATCH_STONES() { return 900; }          // [TODO] 1위 · 최대 라운드 승 · 광고 2배 기준 상한
+    function MAX_MATCH_EXP() { return 1000; }            // [TODO] calculateMatchExp 최댓값(일일 보너스 + 광고 2배)
+    function MAX_MILESTONE_STONES() { return 1000; }     // [TODO] 숙련도 마일스톤 영혼석 보상 최댓값
+    function ART_COST() { return 450; }                  // [TODO] 해금형 고유 비술 가격(전부 450이 아니면 수정)
+    function MIN_MATCH_INTERVAL_MS() { return 120000; }  // 정산 최소 간격 2분 (한 판 약 5분)
+    function FATE_CHARGE_COOLDOWN_MS() { return 1800000; } // [TODO] 운명석 충전 쿨타임 30분 — 기획에 맞게 조정
+    function CLOCK_SKEW_MS() { return 120000; }          // 클라이언트 Date.now() 오차 허용 ±2분
+
+    function BASE_JOBS() { return ['vanguard', 'arcanist', 'ranger']; }
+    function REBIRTH_JOBS() { return ['berserker', 'necromancer', 'shadowblade']; }
+    function ALL_JOBS() { return ['vanguard', 'arcanist', 'ranger', 'berserker', 'necromancer', 'shadowblade']; }
+    function DEFAULT_ARTS() { return ['blink', 'aegis_ward', 'flame_brand', 'purify']; }
+    function MILESTONE_LEVELS() { return [2, 3, 4, 5, 7, 10]; }
+    function REBIRTH_AURAS() { return ['aura_silver', 'aura_gold', 'aura_prismatic']; }
+
+    // ---------------------------------------------------------------- 공통 헬퍼
+    function signedIn() { return request.auth != null; }
+    function isSelf(uid) { return signedIn() && request.auth.uid == uid; }
+    function nowMs() { return request.time.toMillis(); }
+    function isRecentMs(t) {
+      return t is number && t <= nowMs() + CLOCK_SKEW_MS() && t >= nowMs() - CLOCK_SKEW_MS();
+    }
+    function notFuture(t) { return t is number && t <= nowMs() + CLOCK_SKEW_MS(); }
+
+    // 닉네임: 한글 · 영문 · 숫자 · 밑줄, 2~16자. HTML 특수문자(< > " ' &)가 들어갈 수 없어 XSS도 1차 차단된다.
+    // [TODO] 클라이언트 reserveNickname()에도 같은 정규식 검사를 넣어 두면 실패 이유를 바로 보여줄 수 있다.
+    function validNickname(n) { return n is string && n.matches('^[가-힣A-Za-z0-9_]{2,16}$'); }
+
+    function lastOf(l) { return l[l.size() - 1]; }
+    // b가 a 뒤에 새 항목 하나를 붙인 리스트인지
+    function appendedOne(a, b) {
+      return b.size() == a.size() + 1 && b.hasAll(a) && !(lastOf(b) in a);
+    }
+    // b가 a에 항목을 최대 하나 더한 리스트인지 (순서 무관)
+    function addedAtMostOne(a, b) {
+      return b.hasAll(a) && b.size() <= a.size() + 1;
+    }
+
+    function changedTop() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function changedIn(field) {
+      return request.resource.data[field].diff(resource.data[field]).affectedKeys();
+    }
+    function changedMastery() {
+      return request.resource.data.progression.jobMastery
+        .diff(resource.data.progression.jobMastery).affectedKeys();
+    }
+
+    // ---------------------------------------------------------------- users/{uid}
+    function freshMastery(m) {
+      return m == {'level': 1, 'exp': 0, 'totalExp': 0, 'matches': 0, 'wins': 0, 'claimedMilestones': []};
+    }
+
+    // [TODO] 기본 무기/몸통 ID(DEFAULT_JOB_LOADOUT) 목록이 확정되면 weapon/body를 화이트리스트로 좁힌다.
+    function validCosmetics(c, p) {
+      return c.keys().hasOnly(['body', 'weapon', 'cloak', 'aura'])
+        && c.body is string && c.body.size() <= 40
+        && c.weapon is string && c.weapon.size() <= 40
+        && (c.cloak == null || c.cloak in p.ownedCosmetics)
+        && (c.aura == 'none' || ('aura_' + c.aura) in p.ownedCosmetics);
+    }
+
+    // loadOrCreateProfile(): 기본값 그대로만 생성 가능
+    function validCreate(uid) {
+      let d = request.resource.data;
+      let p = d.progression;
+      let m = p.jobMastery;
+      return d.keys().hasOnly(['uid', 'nickname', 'authProvider', 'createdAt', 'lastLoginAt',
+                               'economy', 'progression', 'loadout', 'stats'])
+        && d.uid == uid
+        && d.nickname is string && d.nickname.matches('^기사_[A-Za-z0-9]{5}$')
+        && d.authProvider == 'anonymous'
+        && isRecentMs(d.createdAt) && d.lastLoginAt == d.createdAt
+        && d.economy == {'soulStones': 0, 'fateStones': 0, 'adFreePass': false, 'lastAdRewardAt': 0}
+        && d.stats == {'matchesPlayed': 0, 'wins': 0, 'top3': 0, 'rating': 1000}
+        && p.keys().hasOnly(['rebirthCount', 'soulLevel', 'soulExp', 'overflowExp', 'unlockedJobs',
+                             'jobMastery', 'unlockedEngravings', 'unlockedArts', 'ownedCosmetics', 'achievements'])
+        && p.rebirthCount == 0 && p.soulLevel == 1 && p.soulExp == 0 && p.overflowExp == 0
+        && p.unlockedJobs == BASE_JOBS()
+        && p.unlockedEngravings == [] && p.ownedCosmetics == [] && p.achievements == {}
+        && p.unlockedArts == DEFAULT_ARTS()
+        && m.keys().hasOnly(ALL_JOBS()) && m.size() == 6
+        && freshMastery(m.vanguard) && freshMastery(m.arcanist) && freshMastery(m.ranger)
+        && freshMastery(m.berserker) && freshMastery(m.necromancer) && freshMastery(m.shadowblade)
+        && d.loadout.keys().hasOnly(['selectedJobId', 'defaultArtId', 'cosmeticParts'])
+        && d.loadout.selectedJobId == 'vanguard' && d.loadout.defaultArtId == 'blink'
+        && validCosmetics(d.loadout.cosmeticParts, p);
+    }
+
+    // reserveNickname(): 같은 트랜잭션에서 /nicknames/{소문자 이름}을 본인 소유로 잡았을 때만
+    function isNicknameChange() {
+      let n = request.resource.data.nickname;
+      return changedTop().hasOnly(['nickname'])
+        && validNickname(n)
+        && getAfter(/databases/$(database)/documents/nicknames/$(n.lower())).data.uid == request.auth.uid;
+    }
+
+    // saveLoadout(): 해금한 직업 · 비술 · 보유 외형만
+    function isLoadoutChange() {
+      let d = request.resource.data;
+      return changedTop().hasOnly(['loadout'])
+        && d.loadout.keys().hasOnly(['selectedJobId', 'defaultArtId', 'cosmeticParts'])
+        && d.loadout.selectedJobId in d.progression.unlockedJobs
+        && d.loadout.defaultArtId in d.progression.unlockedArts
+        && (!('cosmeticParts' in d.loadout) || validCosmetics(d.loadout.cosmeticParts, d.progression));
+    }
+
+    // commitMatchResult(): 숙련도는 정확히 한 직업만 한 판 늘어나야 한다
+    function masteryMatchStep(job) {
+      let a = resource.data.progression.jobMastery[job];
+      let b = request.resource.data.progression.jobMastery[job];
+      let winDelta = request.resource.data.stats.wins - resource.data.stats.wins;
+      return a == b || (
+        b.diff(a).affectedKeys().hasOnly(['level', 'exp', 'totalExp', 'matches', 'wins'])
+        && b.matches == a.matches + 1
+        && b.wins == a.wins + winDelta
+        && b.totalExp > a.totalExp && b.totalExp - a.totalExp <= MAX_MATCH_EXP()
+        && b.level >= a.level && b.level <= MAX_MASTERY_LV()
+        && b.exp >= 0
+      );
+    }
+
+    function isMatchSettlement() {
+      let o = resource.data;
+      let n = request.resource.data;
+      let stoneDelta = n.economy.soulStones - o.economy.soulStones;
+      let winDelta = n.stats.wins - o.stats.wins;
+      let top3Delta = n.stats.top3 - o.stats.top3;
+      return changedTop().hasOnly(['lastLoginAt', 'economy', 'progression', 'stats'])
+        // 정산 빈도 제한: lastLoginAt은 계속 증가해야 하고 미래일 수 없다 → 2분에 1회 이상 불가
+        && notFuture(n.lastLoginAt)
+        && n.lastLoginAt >= o.lastLoginAt + MIN_MATCH_INTERVAL_MS()
+        // 재화
+        && changedIn('economy').hasOnly(['soulStones', 'fateStones'])
+        && stoneDelta >= 40 && stoneDelta <= MAX_MATCH_STONES()
+        && n.economy.fateStones >= 0 && n.economy.fateStones <= o.economy.fateStones
+        // 전적: 1위(win)이면 반드시 top3도 +1, RP는 1위 +48 ~ 8위 -40
+        && n.stats.keys().hasOnly(['matchesPlayed', 'wins', 'top3', 'rating'])
+        && n.stats.matchesPlayed == o.stats.matchesPlayed + 1
+        && winDelta in [0, 1] && top3Delta in [0, 1] && winDelta <= top3Delta
+        && n.stats.rating >= 100
+        && n.stats.rating <= o.stats.rating + 48 && n.stats.rating >= o.stats.rating - 40
+        // 진행도
+        && changedIn('progression').hasOnly(['soulLevel', 'soulExp', 'overflowExp', 'jobMastery'])
+        && n.progression.soulLevel >= o.progression.soulLevel && n.progression.soulLevel <= MAX_SOUL_LV()
+        && n.progression.soulExp >= 0
+        && n.progression.overflowExp >= o.progression.overflowExp && n.progression.overflowExp <= MAX_OVERFLOW()
+        && changedMastery().size() == 1
+        && masteryMatchStep('vanguard') && masteryMatchStep('arcanist') && masteryMatchStep('ranger')
+        && masteryMatchStep('berserker') && masteryMatchStep('necromancer') && masteryMatchStep('shadowblade');
+    }
+
+    // performRebirth(): 영혼 Lv.10에서만, 보상 영혼석은 400/500/600/700/800 고정, 상위 직업은 최대 1개
+    // [TODO] 기본 직업 숙련 Lv.5 조건은 JOB_PROMOTION_MAP을 확인한 뒤 추가 (지금은 "환생 직업 1개까지"만 확인)
+    function isRebirth() {
+      let o = resource.data;
+      let n = request.resource.data;
+      let nextCount = o.progression.rebirthCount + 1;
+      let stoneDelta = n.economy.soulStones - o.economy.soulStones;
+      let newJobs = n.progression.unlockedJobs.toSet().difference(o.progression.unlockedJobs.toSet());
+      let newCos = n.progression.ownedCosmetics.toSet().difference(o.progression.ownedCosmetics.toSet());
+      return changedTop().hasOnly(['economy', 'progression'])
+        && changedIn('economy').hasOnly(['soulStones'])
+        && ((nextCount < 5 && stoneDelta == 300 + nextCount * 100) || (nextCount >= 5 && stoneDelta == 800))
+        && o.progression.soulLevel == MAX_SOUL_LV()
+        && n.progression.rebirthCount == nextCount
+        // [TODO] executeRebirth()가 다른 필드도 바꾸면 여기에 추가
+        && changedIn('progression').hasOnly(['rebirthCount', 'soulLevel', 'soulExp', 'overflowExp',
+                                             'unlockedJobs', 'ownedCosmetics'])
+        && n.progression.soulLevel >= 1 && n.progression.soulLevel <= 3
+        && n.progression.soulExp >= 0
+        && n.progression.overflowExp >= 0 && n.progression.overflowExp <= MAX_OVERFLOW()
+        && addedAtMostOne(o.progression.unlockedJobs, n.progression.unlockedJobs)
+        && newJobs.hasOnly(REBIRTH_JOBS())
+        && n.progression.ownedCosmetics.hasAll(o.progression.ownedCosmetics)
+        && newCos.hasOnly(REBIRTH_AURAS())
+        && (!('aura_gold' in n.progression.ownedCosmetics) || nextCount >= 3)
+        && (!('aura_prismatic' in n.progression.ownedCosmetics) || nextCount >= 5);
+    }
+
+    // claimMasteryMilestone(): 한 직업의 마일스톤 하나를, 달성한 레벨 이하에서만
+    function milestoneStep(job) {
+      let a = resource.data.progression.jobMastery[job];
+      let b = request.resource.data.progression.jobMastery[job];
+      return a == b || (
+        b.diff(a).affectedKeys().hasOnly(['claimedMilestones'])
+        && appendedOne(a.claimedMilestones, b.claimedMilestones)
+        && lastOf(b.claimedMilestones) in MILESTONE_LEVELS()
+        && lastOf(b.claimedMilestones) <= a.level
+      );
+    }
+
+    function isMilestoneClaim() {
+      let o = resource.data;
+      let n = request.resource.data;
+      let stoneDelta = n.economy.soulStones - o.economy.soulStones;
+      let oc = o.progression.ownedCosmetics;
+      let nc = n.progression.ownedCosmetics;
+      let oe = o.progression.unlockedEngravings;
+      let ne = n.progression.unlockedEngravings;
+      return changedTop().hasOnly(['economy', 'progression'])
+        && changedIn('economy').hasOnly(['soulStones'])
+        && stoneDelta >= 0 && stoneDelta <= MAX_MILESTONE_STONES()
+        && changedIn('progression').hasOnly(['ownedCosmetics', 'unlockedEngravings', 'jobMastery'])
+        && (nc == oc || appendedOne(oc, nc))
+        // 마일스톤으로 받는 각인은 신화(eng_m..)뿐 — [TODO] engravings.ts ID 규칙 확인
+        && (ne == oe || (appendedOne(oe, ne) && lastOf(ne).matches('^eng_m[0-9]+$')))
+        && changedMastery().size() == 1
+        && milestoneStep('vanguard') && milestoneStep('arcanist') && milestoneStep('ranger')
+        && milestoneStep('berserker') && milestoneStep('necromancer') && milestoneStep('shadowblade');
+    }
+
+    // unlockWithSoulStones(): 비술 450, 각인은 ID 접두사로 등급 판별 (eng_r 350 / eng_e 500 / eng_m 700)
+    // [TODO] 각인 ID 규칙(eng_r / eng_e / eng_m + 번호)이 engravings.ts와 맞는지 확인
+    function artUnlockOk() {
+      let o = resource.data;
+      let n = request.resource.data;
+      return changedIn('progression').hasOnly(['unlockedArts'])
+        && appendedOne(o.progression.unlockedArts, n.progression.unlockedArts)
+        && !(lastOf(n.progression.unlockedArts) in DEFAULT_ARTS())
+        && o.economy.soulStones - n.economy.soulStones == ART_COST();
+    }
+
+    function engravingUnlockOk() {
+      let o = resource.data;
+      let n = request.resource.data;
+      let id = lastOf(n.progression.unlockedEngravings);
+      let cost = o.economy.soulStones - n.economy.soulStones;
+      return changedIn('progression').hasOnly(['unlockedEngravings'])
+        && appendedOne(o.progression.unlockedEngravings, n.progression.unlockedEngravings)
+        && ((id.matches('^eng_r[0-9]+$') && cost == 350)
+            || (id.matches('^eng_e[0-9]+$') && cost == 500)
+            || (id.matches('^eng_m[0-9]+$') && cost == 700));
+    }
+
+    function isSoulStoneUnlock() {
+      return changedTop().hasOnly(['economy', 'progression'])
+        && changedIn('economy').hasOnly(['soulStones'])
+        && request.resource.data.economy.soulStones >= 0
+        && (artUnlockOk() || engravingUnlockOk());
+    }
+
+    // grantFateStone(): +1개, 상한 3, 쿨타임 적용
+    function isFateCharge() {
+      let o = resource.data.economy;
+      let n = request.resource.data.economy;
+      return changedTop().hasOnly(['economy'])
+        && changedIn('economy').hasOnly(['fateStones', 'lastAdRewardAt'])
+        && o.fateStones < MAX_FATE()
+        && n.fateStones == o.fateStones + 1
+        && notFuture(n.lastAdRewardAt)
+        && n.lastAdRewardAt >= o.lastAdRewardAt + FATE_CHARGE_COOLDOWN_MS();
+    }
+
+    match /users/{uid} {
+      allow get: if isSelf(uid);
+      allow list: if false;
+      allow create: if isSelf(uid) && validCreate(uid);
+      allow update: if isSelf(uid) && (
+        isNicknameChange()
+        || isLoadoutChange()
+        || isMatchSettlement()
+        || isRebirth()
+        || isMilestoneClaim()
+        || isSoulStoneUnlock()
+        || isFateCharge()
+      );
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------- nicknames/{소문자 이름}
+    // 문서 ID = displayName.lower(), 같은 트랜잭션에서 users/{uid}.nickname도 같은 값으로 바뀌어야 한다.
+    function validNicknameDoc(nameId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['uid', 'displayName', 'createdAt'])
+        && d.uid == request.auth.uid
+        && validNickname(d.displayName)
+        && d.displayName.lower() == nameId
+        && isRecentMs(d.createdAt)
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.nickname == d.displayName;
+    }
+
+    match /nicknames/{nameId} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && validNicknameDoc(nameId);
+      allow update: if signedIn() && resource.data.uid == request.auth.uid && validNicknameDoc(nameId);
+      // 지금 코드는 예전 닉네임을 풀어주지 않는다. 나중에 해제 로직을 넣을 수 있게 본인 삭제만 허용.
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------------- spiritEchoes/R{라운드}/pool/{id}
+    // sourceNickname은 올린 사람의 현재 닉네임과 같아야 한다 → 다른 사람 이름 사칭 · HTML 삽입 차단
+    function validEcho(roundId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['round', 'sourceNickname', 'jobId', 'artId', 'engravings',
+                               'armoryItems', 'mythicRelic', 'scrolls', 'recordedAt'])
+        && d.round is int && d.round >= 1 && d.round <= 30
+        && roundId == 'R' + string(d.round)
+        && d.sourceNickname == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.nickname
+        && d.jobId in ALL_JOBS()
+        && d.artId is string && d.artId.size() <= 32
+        && d.engravings is list && d.engravings.size() <= 15
+        && d.armoryItems is list && d.armoryItems.size() <= 2
+        && (d.mythicRelic == null || (d.mythicRelic is string && d.mythicRelic.size() <= 32))
+        && d.scrolls is list && d.scrolls.size() <= 40
+        && isRecentMs(d.recordedAt);
+    }
+
+    match /spiritEchoes/{roundId}/pool/{echoId} {
+      allow get: if signedIn();
+      allow list: if signedIn() && request.query.limit <= 20;
+      allow create: if signedIn() && validEcho(roundId);
+      allow update, delete: if false;
+    }
+
+    // 그 외 경로는 전부 차단
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

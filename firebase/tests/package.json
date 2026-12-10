@@ -1,0 +1,12 @@
+{
+  "name": "augmentia-rules-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node rules.test.mjs"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.19.0"
+  }
+}

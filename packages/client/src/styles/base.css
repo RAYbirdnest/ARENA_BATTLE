@@ -1,0 +1,117 @@
+:root {
+  --bg-deep: #10121a;
+  --bg-canvas: #12131a;
+  --bg-panel: rgba(24, 28, 42, 0.92);
+  --bg-card: #1e2230;
+  --bg-sub: #141722;
+  --bg-control: #2f3542;
+
+  --border-subtle: #3b4259;
+  --border-mid: #57606f;
+  --border-light: #747d8c;
+
+  --text-main: #f1f2f6;
+  --text-sub: #dfe4ea;
+  --text-muted: #a4b0be;
+
+  --accent-blue: #3742fa;
+  --accent-sky: #70a1ff;
+  --accent-purple: #6c5ce7;
+  --accent-mythic: #a29bfe;
+  --accent-gold: #feca57;
+  --accent-green: #2ed573;
+  --accent-red: #ff4757;
+  --accent-pink: #ff6b81;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--text-main);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  touch-action: none;
+}
+
+#game-root {
+  position: fixed;
+  inset: 0;
+}
+
+/* 공용 버튼 (로비 · 정산 모달 공용) */
+.lb-cta {
+  width: 100%;
+  background: var(--accent-blue);
+  color: #ffffff;
+  border: 2px solid var(--accent-sky);
+  padding: 12px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  font-weight: bold;
+  cursor: pointer;
+  min-height: 46px;
+}
+
+.lb-cta.mythic {
+  background: linear-gradient(90deg, var(--accent-purple), var(--accent-mythic));
+  border-color: #dcdde1;
+}
+
+.lb-cta:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lb-secondary {
+  width: 100%;
+  background: var(--bg-control);
+  color: var(--text-sub);
+  border: 1px solid var(--border-mid);
+  padding: 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: bold;
+  min-height: 40px;
+}
+
+.lb-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lb-mini-btn {
+  background: var(--bg-control);
+  color: #ffffff;
+  border: 1px solid var(--border-light);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  cursor: pointer;
+  min-height: 28px;
+}
+
+.lb-mini-btn.claim {
+  background: var(--accent-green);
+  color: var(--bg-deep);
+  border-color: #7bed9f;
+  font-weight: bold;
+}
+
+.lb-mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

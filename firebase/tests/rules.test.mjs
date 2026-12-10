@@ -1,0 +1,339 @@
+// =============================================================================
+// Augmentia.io — Firestore 보안 규칙 자동 테스트
+//
+// 실행 (ARENA_BATTLE 폴더에서):
+//   firebase emulators:exec --only firestore --project demo-augmentia "npm --prefix firebase/tests test"
+//
+// UserProfileRepository.ts가 실제로 보내는 데이터 모양을 흉내 내서
+//   - 정상 동작은 통과(허용)하는지
+//   - 조작 시도는 막히는지(거부)
+// 를 확인한다.
+// =============================================================================
+import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const rules = readFileSync(resolve(here, '../firestore.rules'), 'utf8');
+
+// emulators:exec로 실행하면 FIRESTORE_EMULATOR_HOST가 자동 설정된다.
+// 에뮬레이터를 따로 켜 두고 npm test만 돌리는 경우를 위해 기본 주소도 지정.
+const firestoreOpts = process.env.FIRESTORE_EMULATOR_HOST
+  ? { rules }
+  : { rules, host: '127.0.0.1', port: 8080 };
+
+const env = await initializeTestEnvironment({
+  projectId: 'demo-augmentia',
+  firestore: firestoreOpts,
+});
+
+// ---------------------------------------------------------------- 테스트 데이터
+const U = 'alice01';
+const OTHER = 'bob0002';
+const JOBS = ['vanguard', 'arcanist', 'ranger', 'berserker', 'necromancer', 'shadowblade'];
+const MIN = 60 * 1000;
+
+const freshMastery = () => ({ level: 1, exp: 0, totalExp: 0, matches: 0, wins: 0, claimedMilestones: [] });
+
+// UserProfileRepository.loadOrCreateProfile()의 기본 프로필과 같은 모양
+function freshProfile(uid, now = Date.now()) {
+  return {
+    uid,
+    nickname: `기사_${uid.slice(0, 5)}`,
+    authProvider: 'anonymous',
+    createdAt: now,
+    lastLoginAt: now,
+    economy: { soulStones: 0, fateStones: 0, adFreePass: false, lastAdRewardAt: 0 },
+    progression: {
+      rebirthCount: 0,
+      soulLevel: 1,
+      soulExp: 0,
+      overflowExp: 0,
+      unlockedJobs: ['vanguard', 'arcanist', 'ranger'],
+      jobMastery: Object.fromEntries(JOBS.map((j) => [j, freshMastery()])),
+      unlockedEngravings: [],
+      unlockedArts: ['blink', 'aegis_ward', 'flame_brand', 'purify'],
+      ownedCosmetics: [],
+      achievements: {},
+    },
+    loadout: {
+      selectedJobId: 'vanguard',
+      defaultArtId: 'blink',
+      cosmeticParts: { body: 'body_vanguard', weapon: 'wpn_sword', cloak: null, aura: 'none' },
+    },
+    stats: { matchesPlayed: 0, wins: 0, top3: 0, rating: 1000 },
+  };
+}
+
+const clone = (o) => structuredClone(o);
+const db = (uid) => env.authenticatedContext(uid).firestore();
+const userDoc = (uid, asUid = uid) => db(asUid).doc(`users/${uid}`);
+
+// 규칙을 끄고 미리 데이터를 넣어 둔다 (테스트 준비용)
+async function seed(profile) {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc(`users/${profile.uid}`).set(profile);
+  });
+  return profile;
+}
+
+// 10분 전에 만든 계정 (정산 간격 제한을 통과하도록)
+function oldProfile(mutate) {
+  const p = freshProfile(U, Date.now() - 10 * MIN);
+  if (mutate) mutate(p);
+  return p;
+}
+
+// commitMatchResult()와 같은 방식으로 다음 프로필을 만든다
+function settled(prev, { stones, exp, rank, job = 'vanguard', lastLoginAt = Date.now() }) {
+  const n = clone(prev);
+  const win = rank === 1 ? 1 : 0;
+  n.lastLoginAt = lastLoginAt;
+  n.economy.soulStones += stones;
+  n.progression.soulExp += exp;
+  const m = n.progression.jobMastery[job];
+  m.exp += exp;
+  m.totalExp += exp;
+  m.matches += 1;
+  m.wins += win;
+  n.stats.matchesPlayed += 1;
+  n.stats.wins += win;
+  n.stats.top3 += rank <= 3 ? 1 : 0;
+  n.stats.rating = Math.max(100, n.stats.rating + (rank <= 4 ? (5 - rank) * 12 : -(rank - 4) * 10));
+  return n;
+}
+
+// ---------------------------------------------------------------- 실행기
+const results = [];
+async function test(name, fn) {
+  await env.clearFirestore();
+  try {
+    await fn();
+    results.push({ ok: true, name });
+  } catch (e) {
+    results.push({ ok: false, name, msg: (e && e.message) || String(e) });
+  }
+}
+
+// ================================================================= 테스트 목록
+
+// --- 프로필 생성 / 읽기
+await test('[허용] 기본값으로 프로필 생성', async () => {
+  await assertSucceeds(userDoc(U).set(freshProfile(U)));
+});
+await test('[거부] 생성할 때 영혼석 99999로 시작', async () => {
+  const p = freshProfile(U);
+  p.economy.soulStones = 99999;
+  await assertFails(userDoc(U).set(p));
+});
+await test('[허용] 내 프로필 읽기', async () => {
+  await seed(freshProfile(U));
+  await assertSucceeds(userDoc(U).get());
+});
+await test('[거부] 남의 프로필 읽기', async () => {
+  await seed(freshProfile(OTHER));
+  await assertFails(userDoc(OTHER, U).get());
+});
+await test('[거부] 남의 프로필에 영혼석 쓰기', async () => {
+  const p = await seed(freshProfile(OTHER));
+  const n = clone(p);
+  n.economy.soulStones = 5000;
+  await assertFails(userDoc(OTHER, U).set(n));
+});
+
+// --- 닉네임 (reserveNickname과 같은 트랜잭션)
+async function reserve(uid, name) {
+  const d = db(uid);
+  const nameRef = d.doc(`nicknames/${name.trim().toLowerCase()}`);
+  const userRef = d.doc(`users/${uid}`);
+  return d.runTransaction(async (tx) => {
+    await tx.get(nameRef);
+    tx.set(nameRef, { uid, displayName: name.trim(), createdAt: Date.now() });
+    tx.update(userRef, { nickname: name.trim() });
+  });
+}
+await test('[허용] 닉네임 변경 (용사Alice)', async () => {
+  await seed(freshProfile(U));
+  await assertSucceeds(reserve(U, '용사Alice'));
+});
+await test('[거부] 닉네임에 HTML 넣기 (XSS)', async () => {
+  await seed(freshProfile(U));
+  await assertFails(reserve(U, '<img src=x>'));
+});
+await test('[거부] 예약 없이 닉네임만 바꾸기', async () => {
+  await seed(freshProfile(U));
+  await assertFails(userDoc(U).update({ nickname: '몰래바꾼이름' }));
+});
+
+// --- 로드아웃
+await test('[허용] 해금한 직업(arcanist) 선택', async () => {
+  const p = await seed(freshProfile(U));
+  const n = clone(p);
+  n.loadout = {
+    selectedJobId: 'arcanist',
+    defaultArtId: 'blink',
+    cosmeticParts: { body: 'body_arcanist', weapon: 'wpn_staff', cloak: null, aura: 'none' },
+  };
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 잠긴 직업(berserker) 선택', async () => {
+  const p = await seed(freshProfile(U));
+  const n = clone(p);
+  n.loadout = { ...n.loadout, selectedJobId: 'berserker' };
+  await assertFails(userDoc(U).set(n));
+});
+await test('[거부] 없는 황금 오라 장착', async () => {
+  const p = await seed(freshProfile(U));
+  const n = clone(p);
+  n.loadout.cosmeticParts.aura = 'gold';
+  await assertFails(userDoc(U).set(n));
+});
+
+// --- 매치 정산
+await test('[허용] 정상 정산 (1위, 영혼석 +290)', async () => {
+  const p = await seed(oldProfile());
+  await assertSucceeds(userDoc(U).set(settled(p, { stones: 290, exp: 150, rank: 1 })));
+});
+await test('[허용] 정상 정산 (8위, RP -40)', async () => {
+  const p = await seed(oldProfile());
+  await assertSucceeds(userDoc(U).set(settled(p, { stones: 60, exp: 40, rank: 8 })));
+});
+await test('[거부] 정산 영혼석 +99999', async () => {
+  const p = await seed(oldProfile());
+  await assertFails(userDoc(U).set(settled(p, { stones: 99999, exp: 150, rank: 1 })));
+});
+await test('[거부] 정산 RP +500', async () => {
+  const p = await seed(oldProfile());
+  const n = settled(p, { stones: 290, exp: 150, rank: 1 });
+  n.stats.rating = p.stats.rating + 500;
+  await assertFails(userDoc(U).set(n));
+});
+await test('[거부] 30초 만에 또 정산 (연속 정산)', async () => {
+  const p = await seed(oldProfile((x) => { x.lastLoginAt = Date.now() - 30 * 1000; }));
+  await assertFails(userDoc(U).set(settled(p, { stones: 290, exp: 150, rank: 1 })));
+});
+await test('[거부] 정산하면서 두 직업 숙련도를 동시에 올리기', async () => {
+  const p = await seed(oldProfile());
+  const n = settled(p, { stones: 290, exp: 150, rank: 1 });
+  n.progression.jobMastery.ranger.matches += 1;
+  n.progression.jobMastery.ranger.totalExp += 150;
+  await assertFails(userDoc(U).set(n));
+});
+
+// --- 운명석 충전
+await test('[허용] 운명석 +1 충전', async () => {
+  const p = await seed(freshProfile(U));
+  const n = clone(p);
+  n.economy.fateStones = 1;
+  n.economy.lastAdRewardAt = Date.now();
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 1분 만에 또 충전 (쿨타임)', async () => {
+  const p = await seed(oldProfile((x) => {
+    x.economy.fateStones = 1;
+    x.economy.lastAdRewardAt = Date.now() - 1 * MIN;
+  }));
+  const n = clone(p);
+  n.economy.fateStones = 2;
+  n.economy.lastAdRewardAt = Date.now();
+  await assertFails(userDoc(U).set(n));
+});
+
+// --- 성소 해금
+await test('[허용] 레어 각인(eng_r01) 350에 해금', async () => {
+  const p = await seed(oldProfile((x) => { x.economy.soulStones = 1000; }));
+  const n = clone(p);
+  n.economy.soulStones -= 350;
+  n.progression.unlockedEngravings.push('eng_r01');
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 신화 각인(eng_m01)을 350에 해금', async () => {
+  const p = await seed(oldProfile((x) => { x.economy.soulStones = 1000; }));
+  const n = clone(p);
+  n.economy.soulStones -= 350;
+  n.progression.unlockedEngravings.push('eng_m01');
+  await assertFails(userDoc(U).set(n));
+});
+await test('[허용] 고유 비술 450에 해금', async () => {
+  const p = await seed(oldProfile((x) => { x.economy.soulStones = 1000; }));
+  const n = clone(p);
+  n.economy.soulStones -= 450;
+  n.progression.unlockedArts.push('frost_nova');
+  await assertSucceeds(userDoc(U).set(n));
+});
+
+// --- 환생
+function rebirthFrom(p, { stones = 400, addJob = 'berserker' } = {}) {
+  const n = clone(p);
+  n.economy.soulStones += stones;
+  n.progression.rebirthCount = 1;
+  n.progression.soulLevel = 1;
+  n.progression.soulExp = p.progression.overflowExp;
+  n.progression.overflowExp = 0;
+  if (addJob) n.progression.unlockedJobs.push(addJob);
+  n.progression.ownedCosmetics.push('aura_silver');
+  return n;
+}
+await test('[허용] 영혼 Lv.10에서 1차 환생 (+400, 은빛 오라, 버서커)', async () => {
+  const p = await seed(oldProfile((x) => { x.progression.soulLevel = 10; x.progression.overflowExp = 120; }));
+  await assertSucceeds(userDoc(U).set(rebirthFrom(p)));
+});
+await test('[거부] 영혼 Lv.9에서 환생', async () => {
+  const p = await seed(oldProfile((x) => { x.progression.soulLevel = 9; }));
+  await assertFails(userDoc(U).set(rebirthFrom(p)));
+});
+await test('[거부] 환생 보상 영혼석 +9999', async () => {
+  const p = await seed(oldProfile((x) => { x.progression.soulLevel = 10; }));
+  await assertFails(userDoc(U).set(rebirthFrom(p, { stones: 9999 })));
+});
+
+// --- 숙련도 마일스톤
+async function seedMasteryLv3() {
+  return seed(oldProfile((x) => { x.progression.jobMastery.vanguard.level = 3; }));
+}
+await test('[허용] 숙련 Lv.3에서 Lv.2 보상 수령', async () => {
+  const p = await seedMasteryLv3();
+  const n = clone(p);
+  n.economy.soulStones += 100;
+  n.progression.jobMastery.vanguard.claimedMilestones.push(2);
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 숙련 Lv.3에서 Lv.5 보상 수령', async () => {
+  const p = await seedMasteryLv3();
+  const n = clone(p);
+  n.economy.soulStones += 100;
+  n.progression.jobMastery.vanguard.claimedMilestones.push(5);
+  await assertFails(userDoc(U).set(n));
+});
+
+// --- 영혼 잔상
+function echo(sourceNickname) {
+  return {
+    round: 3, sourceNickname, jobId: 'ranger', artId: 'blink',
+    engravings: ['eng_r01'], armoryItems: [], mythicRelic: null, scrolls: [],
+    recordedAt: Date.now(),
+  };
+}
+await test('[허용] 내 닉네임으로 영혼 잔상 저장', async () => {
+  const p = await seed(freshProfile(U));
+  await assertSucceeds(db(U).collection('spiritEchoes/R3/pool').add(echo(p.nickname)));
+});
+await test('[거부] 남의 이름/HTML로 영혼 잔상 저장', async () => {
+  await seed(freshProfile(U));
+  await assertFails(db(U).collection('spiritEchoes/R3/pool').add(echo('<script>')));
+});
+
+// ================================================================= 결과 출력
+await env.cleanup();
+
+const passed = results.filter((r) => r.ok).length;
+console.log('');
+for (const r of results) {
+  console.log(`${r.ok ? '  OK  ' : ' FAIL '} ${r.name}${r.ok ? '' : `\n        → ${r.msg}`}`);
+}
+console.log(`\n${passed}/${results.length} 통과`);
+if (passed !== results.length) {
+  console.log('FAIL 항목은 규칙과 실제 데이터 모양이 어긋난 부분입니다. 출력 전체를 Claude에게 보여 주세요.');
+  process.exit(1);
+}

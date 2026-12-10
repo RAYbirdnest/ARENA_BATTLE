@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Augmentia.io</title>
+</head>
+<body class="input-pc">
+  <div id="game-root"></div>
+
+  <div id="hud-top">
+    <span id="txt-status">로비 대기 중</span>
+  </div>
+
+  <div id="pc-skillbar">
+    <div class="skill-box"><span>Q</span><small id="cd-q">READY</small></div>
+    <div class="skill-box"><span>E</span><small id="cd-e">READY</small></div>
+    <div class="skill-box"><span>R</span><small id="cd-r">READY</small></div>
+    <div class="skill-box"><span>SPACE</span><small id="cd-dash">READY</small></div>
+    <div class="skill-box"><span>F</span><small id="cd-art">READY</small></div>
+  </div>
+
+  <div id="mobile-controls">
+    <div id="mobile-joy-zone"><div id="mobile-joy-knob"></div></div>
+    <div id="mobile-buttons">
+      <div class="m-btn" data-skill-slot="Q">Q<small id="mcd-q"></small></div>
+      <div class="m-btn" data-skill-slot="E">E<small id="mcd-e"></small></div>
+      <div class="m-btn" data-skill-slot="R">R<small id="mcd-r"></small></div>
+      <div class="m-btn" data-skill-slot="ART">F<small id="mcd-art"></small></div>
+      <div class="m-btn dash-wide" data-skill-slot="DASH">대쉬<small id="mcd-dash"></small></div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

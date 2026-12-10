@@ -1,0 +1,122 @@
+/* 전투 상단 상태/테스트 바 */
+#hud-top {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: rgba(18, 19, 26, 0.85);
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  z-index: 10;
+  font-size: 13px;
+}
+
+#hud-top select,
+#hud-top button {
+  background: var(--bg-control);
+  color: #ffffff;
+  border: 1px solid var(--border-mid);
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+/* PC 하단 스킬 바 */
+#pc-skillbar {
+  position: fixed;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  z-index: 10;
+}
+
+.skill-box {
+  width: 54px;
+  height: 54px;
+  background: rgba(24, 26, 36, 0.9);
+  border: 2px solid var(--border-mid);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-weight: bold;
+}
+
+.skill-box small {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+body.input-touch #pc-skillbar {
+  display: none;
+}
+
+/* 모바일 가상 조이스틱 & 스킬 버튼 */
+#mobile-controls {
+  display: none;
+}
+
+body.input-touch #mobile-controls {
+  display: block;
+}
+
+#mobile-joy-zone {
+  position: fixed;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#mobile-joy-knob {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+}
+
+#mobile-buttons {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: repeat(3, 56px);
+  gap: 8px;
+  z-index: 10;
+}
+
+.m-btn {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(47, 53, 66, 0.88);
+  border: 2px solid var(--border-light);
+  color: #ffffff;
+  font-weight: bold;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+}
+
+.m-btn.dash-wide {
+  width: auto;
+  grid-column: span 2;
+  border-radius: 28px;
+}

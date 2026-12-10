@@ -1,0 +1,433 @@
+#lobby-root {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: radial-gradient(circle at top, #1f2438, var(--bg-deep));
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  padding: max(12px, env(safe-area-inset-top))
+    max(14px, env(safe-area-inset-right))
+    max(14px, env(safe-area-inset-bottom))
+    max(14px, env(safe-area-inset-left));
+  gap: 10px;
+  overflow-y: auto;
+}
+
+/* 헤더 & 영혼 레벨 바 */
+.lb-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+}
+
+.lb-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lb-rebirth-badge {
+  background: var(--accent-purple);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: bold;
+}
+
+.lb-soul-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.lb-bar {
+  width: 140px;
+  height: 8px;
+  background: var(--bg-control);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.lb-bar-fill.soul {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent-sky), var(--accent-mythic));
+}
+
+.lb-bar-fill.mastery {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent-gold), #ff9f43);
+}
+
+.lb-currencies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lb-chip {
+  background: var(--bg-card);
+  border: 1px solid #4a5168;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 탭 네비게이션 */
+.lb-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lb-tab {
+  background: var(--bg-card);
+  color: #ced6e0;
+  border: 1px solid var(--border-subtle);
+  padding: 9px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: bold;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lb-tab.active {
+  background: var(--accent-blue);
+  border-color: var(--accent-sky);
+  color: #ffffff;
+}
+
+.lb-dot {
+  background: var(--accent-red);
+  color: #ffffff;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.lb-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 출전 · 직업 선택 탭 */
+.lb-play-grid {
+  display: grid;
+  grid-template-columns: 1fr 270px;
+  gap: 12px;
+}
+
+.lb-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.lb-job-card {
+  background: var(--bg-card);
+  border: 2px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  text-align: left;
+  color: #ffffff;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lb-job-card.selected {
+  border-color: var(--accent-sky);
+  background: #232b45;
+}
+
+.lb-job-card.locked {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.job-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.job-tier {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bg-control);
+}
+
+.job-tier.rebirth {
+  background: var(--accent-purple);
+}
+
+.job-meta,
+.job-tags {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.job-lock {
+  font-size: 11px;
+  color: var(--accent-pink);
+}
+
+.lb-art-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.lb-art-btn {
+  background: var(--bg-control);
+  color: var(--text-sub);
+  border: 1px solid var(--border-mid);
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  cursor: pointer;
+  min-height: 36px;
+}
+
+.lb-art-btn.active {
+  border-color: var(--accent-sky);
+  background: #1e3799;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+/* 우측 출전 / 코스메틱 프리뷰 패널 */
+.lb-launch-panel,
+.cosmetic-panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+#lb-pixel-preview {
+  background: #12141f;
+  border: 2px solid #4a5168;
+  border-radius: var(--radius-md);
+  image-rendering: pixelated;
+}
+
+.launch-job-name {
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.launch-stats {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.launch-options {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.launch-options label,
+.cos-group {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.launch-options select,
+.cos-group select {
+  background: var(--bg-control);
+  color: #ffffff;
+  border: 1px solid var(--border-mid);
+  padding: 7px;
+  border-radius: var(--radius-sm);
+}
+
+.fate-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--bg-control);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+}
+
+/* 환생 제단 탭 */
+.lb-rebirth-box {
+  background: var(--bg-panel);
+  border: 1px solid var(--accent-purple);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 760px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.rebirth-rewards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  background: var(--bg-card);
+  padding: 10px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.promo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.promo-card {
+  background: var(--bg-card);
+  border: 2px solid #4a5168;
+  border-radius: var(--radius-md);
+  padding: 12px;
+  color: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.promo-card.selected {
+  border-color: var(--accent-mythic);
+  background: #2b2247;
+}
+
+.promo-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 숙련도 & 외형 탭 */
+.lb-mastery-grid {
+  display: grid;
+  grid-template-columns: 1fr 270px;
+  gap: 12px;
+}
+
+.mastery-job-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.mastery-progress-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.milestone-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.milestone-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.milestone-row.reached {
+  border-color: var(--accent-gold);
+}
+
+.ms-done {
+  color: var(--accent-green);
+  font-size: 12px;
+  font-weight: bold;
+}
+
+.ms-lock {
+  color: var(--border-light);
+  font-size: 12px;
+}
+
+/* 성소 해금 탭 */
+.sanctuary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sanctuary-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+/* 알림 토스트 */
+.lb-toast {
+  position: fixed;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--accent-green);
+  color: var(--bg-deep);
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-weight: bold;
+  font-size: 13px;
+  z-index: 60;
+}
+
+@media (max-width: 780px) {
+  .lb-play-grid,
+  .lb-mastery-grid {
+    grid-template-columns: 1fr;
+  }
+}

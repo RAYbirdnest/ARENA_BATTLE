@@ -1,0 +1,95 @@
+{
+  // ===========================================================================
+  // Augmentia.io — Realtime Database 보안 규칙 (Firebase 단계 초안)
+  //
+  // [주의] FirebaseMatchmaking.ts / FirebaseMatchTransport.ts를 아직 보지 못해서
+  //        아래 데이터 구조는 가이드 문서를 바탕으로 "가정"한 것이다.
+  //        실제 코드의 경로 · 필드 이름과 다르면 이 파일을 코드에 맞춰 고쳐야 한다.
+  //
+  // 가정한 구조
+  //   queues/solo8/{region}/open        매칭 대기 방 (트랜잭션으로 입장)
+  //   matches/{matchId}/
+  //     host        { uid, epoch }       현재 호스트, 호스트 이전 시 epoch +1
+  //     members/{uid}: true              참가자 목록 (읽기 권한 판정용)
+  //     slots/{slotId}/uid               슬롯 → uid (명령 쓰기 권한 판정용, 봇 슬롯은 uid 없음)
+  //     state                            MatchDirector 공개 상태 (호스트만 기록)
+  //     commands/{slotId}                각 플레이어 명령 (본인 슬롯만, 호스트는 처리 후 비우기 가능)
+  //     presence/{uid}                   접속 표시 (본인만)
+  //   rings/{matchId}/{round}/{ringId}/
+  //     master                           링 마스터 uid (매치 호스트가 지정)
+  //     snap                             CompactRingSnapshot (링 마스터만 기록)
+  //     inputs/{uid}                     2P 입력 (본인만)
+  //
+  // 여기서 명시적으로 허용하지 않은 경로는 모두 읽기 · 쓰기 거부된다.
+  // ===========================================================================
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "queues": {
+      "solo8": {
+        "$region": {
+          "open": {
+            // [TODO] 방 내부 구조를 확인한 뒤 인원 수(최대 8) · 슬롯 uid 본인 여부 검증 추가
+            ".read": "auth != null && ($region === 'asia' || $region === 'na' || $region === 'eu')",
+            ".write": "auth != null && ($region === 'asia' || $region === 'na' || $region === 'eu')"
+          }
+        }
+      }
+    },
+
+    "matches": {
+      "$matchId": {
+        ".read": "auth != null && data.child('members').child(auth.uid).exists()",
+
+        // 방 생성: 아직 없는 matchId를, 자신을 호스트이자 멤버로 넣어서만 만들 수 있다.
+        // 생성 이후에는 이 규칙이 적용되지 않으므로 members / slots는 바꿀 수 없다.
+        ".write": "auth != null && !data.exists() && newData.child('host').child('uid').val() === auth.uid && newData.child('host').child('epoch').val() === 0 && newData.child('members').child(auth.uid).exists()",
+
+        "host": {
+          // 호스트 이전: 멤버가 epoch를 정확히 +1 하면서 자신을 호스트로 올릴 수 있다.
+          // 기존 호스트의 presence가 사라졌을 때만 가능하다.
+          ".write": "auth != null && data.exists() && root.child('matches').child($matchId).child('members').child(auth.uid).exists() && newData.child('uid').val() === auth.uid && newData.child('epoch').val() === data.child('epoch').val() + 1 && !root.child('matches').child($matchId).child('presence').child(data.child('uid').val()).exists()",
+          ".validate": "newData.hasChildren(['uid', 'epoch']) && newData.child('epoch').isNumber()"
+        },
+
+        "state": {
+          ".write": "auth != null && root.child('matches').child($matchId).child('host').child('uid').val() === auth.uid"
+        },
+
+        "commands": {
+          "$slotId": {
+            ".write": "auth != null && (root.child('matches').child($matchId).child('slots').child($slotId).child('uid').val() === auth.uid || root.child('matches').child($matchId).child('host').child('uid').val() === auth.uid)"
+          }
+        },
+
+        "presence": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('matches').child($matchId).child('members').child(auth.uid).exists()"
+          }
+        }
+      }
+    },
+
+    "rings": {
+      "$matchId": {
+        ".read": "auth != null && root.child('matches').child($matchId).child('members').child(auth.uid).exists()",
+        "$round": {
+          "$ringId": {
+            "master": {
+              ".write": "auth != null && root.child('matches').child($matchId).child('host').child('uid').val() === auth.uid"
+            },
+            "snap": {
+              ".write": "auth != null && data.parent().child('master').val() === auth.uid"
+            },
+            "inputs": {
+              "$uid": {
+                ".write": "auth != null && auth.uid === $uid && root.child('matches').child($matchId).child('members').child(auth.uid).exists()"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
