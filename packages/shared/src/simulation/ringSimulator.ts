@@ -22,18 +22,21 @@ import { tickTimers } from './damage';
 import { startDash, tickDashCharges, updateMovement } from './movementSystem';
 import { checkRingEnd, forfeitRing, updateHazards } from './ringHazardSystem';
 import { emitHook, HookListener, SimContext } from './simContext';
+import { createArtListener, handleCast, handleSkillTimer, onSkillProjectileHit, takeDueTimers, updateAreas, updateCasting, updateSkillMove } from './skillSystem';
+import { createRebirthListener, handleRebirthTimer, onRebirthProjectileEnd, updateRebirthEntities } from './rebirthMechanics';
 
 // =============================================================================
 // 20Hz 링 전투 오케스트레이터
 //
 // 한 틱 순서:
-//   1) 입력 행동(대쉬 · 스킬) 처리   2) 상태이상 · 쿨타임 · 보호막 경과
-//   3) 이동                          4) 자동 평타
-//   5) 투사체                        6) 각인 · 성물 onTick 훅
-//   7) 결계 환경(마나의 샘 · 붕괴 결계 · 용암)
-//   8) 틱 증가 후 종료 판정(KO · 45초 타임아웃)
+//   1) 입력 행동(대쉬 · 스킬 · 비술)   2) 상태이상 · 쿨타임 · 보호막 경과
+//   3) 이동 + 돌진 스킬 적중 · 도약 착지 4) 스킬 시전 시간 → 발동
+//   5) 자동 평타                         6) 투사체
+//   7) 장판 · 덫 · 환생 엔티티(소환수 AI) 8) 지연 실행(끌어당김 · 낙인 폭발 등)
+//   9) 각인 · 성물 · 비술 onTick 훅      10) 결계 환경(마나의 샘 · 붕괴 결계 · 용암)
+//   11) 틱 증가 후 종료 판정(KO · 45초 타임아웃)
 //
-// 스킬 시전 · 환생 기믹 · 각인 발동 훅은 castHandler / listeners로 연결한다.
+// 각인 · 성물 발동 효과는 listeners(HookListener)와 timerHandlers로 끼어든다.
 // =============================================================================
 
 export interface RingParticipant {
@@ -57,6 +60,7 @@ export interface CreateRingOptions {
 }
 
 export type CastHandler = (ctx: SimContext, unit: RingUnitState, action: Extract<RingAction, { kind: 'CAST' }>) => void;
+export type TimerHandler = (ctx: SimContext, timer: RingState['timers'][number]) => boolean;
 
 function createUnit(p: RingParticipant, round: number, spawn: { x: number; y: number }): RingUnitState {
   const totals = collectAugments(p);
@@ -72,6 +76,8 @@ function createUnit(p: RingParticipant, round: number, spawn: { x: number; y: nu
     windup: null, dash: null, displacement: null, portalCdSec: 0,
     actionCode: 0, actionSeq: 0, lastInputSeq: 0, input: createIdleInput(),
     damageDealt: 0, damageTaken: 0, counters: {},
+    loadout: { engravings: [...p.engravings], armory: [...p.armory], mythicRelic: p.mythicRelic },
+    trail: [],
   };
   writeTotalsToCounters(unit, totals);
   return unit;
@@ -94,6 +100,7 @@ export function createRingState(opts: CreateRingOptions): RingState {
     areas: [],
     entities: createEntityStore(),
     hazard: { barrierRadiusPx: arena.radiusPx, crystals: [], crystalSpawnIndex: 0 },
+    timers: [],
     rng: createRng(opts.seed),
     nextId: 1,
     winnerSlot: -1,
@@ -106,15 +113,21 @@ export class RingSimulator {
   readonly state: RingState;
   readonly ctx: SimContext;
   private pending = new Map<number, RingAction[]>();
-  private castHandler: CastHandler | null = null;
+  private castHandler: CastHandler | null = handleCast;
+  private timerHandlers: TimerHandler[] = [handleSkillTimer, handleRebirthTimer];
 
   constructor(stateOrOptions: RingState | CreateRingOptions, listeners: HookListener[] = []) {
     this.state = 'units' in stateOrOptions ? stateOrOptions : createRingState(stateOrOptions);
     this.ctx = {
       state: this.state,
       arena: ARENAS[this.state.arenaId],
-      listeners: [createBaseAugmentListener(), ...listeners],
+      listeners: [createBaseAugmentListener(), createArtListener(), createRebirthListener(), ...listeners],
       dt: 1 / SIM.TICK_RATE,
+      onSkillProjectileHit,
+      onProjectileEnd: (ctx, p) => {
+        onRebirthProjectileEnd(ctx, p);
+        for (const fn of this.projectileEndHandlers) fn(ctx, p);
+      },
     };
     if (this.state.tick === 0) {
       for (const slot of this.state.slots) {
@@ -131,6 +144,16 @@ export class RingSimulator {
 
   addListener(listener: HookListener): void {
     this.ctx.listeners.push(listener);
+  }
+
+  addTimerHandler(fn: TimerHandler): void {
+    this.timerHandlers.push(fn);
+  }
+
+  private projectileEndHandlers: ((ctx: SimContext, p: RingState['projectiles'][number]) => void)[] = [];
+
+  addProjectileEndHandler(fn: (ctx: SimContext, p: RingState['projectiles'][number]) => void): void {
+    this.projectileEndHandlers.push(fn);
   }
 
   get ended(): boolean {
@@ -183,16 +206,29 @@ export class RingSimulator {
       tickDashCharges(unit);
     }
 
-    // 3~5) 이동 · 평타 · 투사체
+    // 3~6) 이동 · 시전 · 평타 · 투사체
     for (const slot of s.slots) {
       const unit = s.units[slot];
-      if (unit) updateMovement(ctx, unit);
+      if (!unit) continue;
+      const ended = updateMovement(ctx, unit);
+      updateSkillMove(ctx, unit, ended);
+    }
+    for (const slot of s.slots) {
+      const unit = s.units[slot];
+      if (unit) updateCasting(ctx, unit);
     }
     for (const slot of s.slots) {
       const unit = s.units[slot];
       if (unit) updateAutoAttack(ctx, unit);
     }
     updateProjectiles(ctx);
+
+    // 7~8) 장판 · 엔티티 · 지연 실행
+    updateAreas(ctx);
+    updateRebirthEntities(ctx);
+    for (const t of takeDueTimers(ctx)) {
+      for (const handle of this.timerHandlers) if (handle(ctx, t)) break;
+    }
 
     // 6) 훅
     for (const slot of s.slots) {

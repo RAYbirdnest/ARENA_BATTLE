@@ -1,10 +1,14 @@
 import { COMBAT_RULES } from '../data/constants';
 import { calcMitigationMultiplier } from '../domain/statCalculator';
-import { getGrievousPct, getWeakenPct, isInvulnerable, isUndying, removeStatus } from '../domain/statusEffects';
+import { applyStatus, getGrievousPct, getWeakenPct, isInvulnerable, isUndying, removeStatus, StatusApplySpec } from '../domain/statusEffects';
+import { MinionEntity } from '../domain/ringEntities';
+import { DamageType } from '../data/jobs';
+import { dist as distOf } from './geometry';
+import { applyDisplacement } from './movementSystem';
 import { ACTION_CODE, RingUnitState } from '../domain/ringState';
 import { chance } from '../domain/rng';
 import { DamageSpec } from '../data/skills';
-import { DamageInfo, emitHook, productHook, SimContext, sumHook } from './simContext';
+import { DamageInfo, emitHook, nowSec, productHook, SimContext, sumHook } from './simContext';
 
 // =============================================================================
 // 피해 · 회복 · 보호막 파이프라인
@@ -68,7 +72,9 @@ export function dealDamage(ctx: SimContext, sourceSlot: number, targetSlot: numb
     source.damageDealt += dealt;
     // 흡혈 (광역은 50% 효율)
     const vamp = source.stats.omnivamp + sumHook(ctx, (l) => l.bonusOmnivamp?.(ctx, source));
-    if (vamp > 0 && info.kind !== 'HAZARD') healUnit(ctx, source, dealt * vamp * (info.isAoe ? 0.5 : 1));
+    // 소환수 피해는 망령 군단장(eng_m09)이 있을 때만 흡혈 계승
+    const vampOk = info.kind !== 'HAZARD' && (info.kind !== 'MINION' || source.loadout.engravings.includes('eng_m09'));
+    if (vamp > 0 && vampOk) healUnit(ctx, source, dealt * vamp * (info.isAoe ? 0.5 : 1));
   }
 
   ctx.state.events.push({
@@ -128,4 +134,68 @@ export function breakStealth(unit: RingUnitState): boolean {
     unit.counters.justUnstealthed = 1;
   }
   return was;
+}
+
+// ---------------------------------------------------------------- 스킬 · 비술 적중 공용
+
+
+export interface SkillHitOptions {
+  kind: 'SKILL' | 'ART' | 'AUGMENT';
+  sourceId: string;
+  damage: number;
+  damageType: DamageType;
+  applies: readonly StatusApplySpec[];
+  isAoe: boolean;
+  /** 넉백 · 끌어당김 기준점 */
+  fromX: number;
+  fromY: number;
+  wallSlamStunSec?: number;
+}
+
+/** 상태이상 걸기 (넉백 · 끌어당김은 강제 이동으로) */
+export function applySpecs(ctx: SimContext, sourceSlot: number, target: RingUnitState, applies: readonly StatusApplySpec[], fromX: number, fromY: number, wallSlamStunSec = 0): void {
+  if (!target.alive) return;
+  for (const spec of applies) {
+    if (spec.kind === 'KNOCKBACK' || spec.kind === 'PULL') {
+      applyDisplacement(ctx, target, spec.kind, fromX, fromY, spec.distancePx ?? 0, spec.durationSec, sourceSlot, wallSlamStunSec);
+    } else {
+      const res = applyStatus(target.status, spec, { nowSec: nowSec(ctx), tenacity: target.stats.tenacity, sourceSlot });
+      if (res.applied) ctx.state.events.push({ type: 'STATUS', slot: target.slotId, kind: spec.kind });
+    }
+  }
+}
+
+/** 스킬 · 비술 적중: 치명 강제(배후 습격 등) → 피해 → 상태이상 → 적중 훅 */
+export function hitWithSkill(ctx: SimContext, source: RingUnitState, target: RingUnitState, opt: SkillHitOptions): number {
+  if (!target.alive) return 0;
+  const info: DamageInfo = { kind: opt.kind, sourceId: opt.sourceId, damageType: opt.damageType, isCrit: false, isAoe: opt.isAoe };
+  let amount = opt.damage;
+  if (amount > 0 && ctx.listeners.some((l) => l.forceCrit?.(ctx, source, target, info))) {
+    info.isCrit = true;
+    amount *= source.stats.critMultiplier;
+  }
+  const dealt = amount > 0 ? dealDamage(ctx, source.slotId, target.slotId, amount, info) : 0;
+  applySpecs(ctx, source.slotId, target, opt.applies, opt.fromX, opt.fromY, opt.wallSlamStunSec ?? 0);
+  if (opt.kind === 'SKILL') emitHook(ctx, (l) => l.onSkillHit?.(ctx, source, target, dealt, opt.sourceId));
+  if (info.isCrit) emitHook(ctx, (l) => l.onCrit?.(ctx, source, target));
+  delete source.counters.justUnstealthed;
+  return dealt;
+}
+
+/** 범위 안 적 소환수 피해 */
+export function damageMinionsInRadius(ctx: SimContext, ownerSlot: number, x: number, y: number, radius: number, amount: number): void {
+  for (const e of ctx.state.entities.list) {
+    if ((e.type === 'SKELETON' || e.type === 'DEATH_KNIGHT') && e.ownerSlot !== ownerSlot && e.hp > 0) {
+      if (distOf(x, y, e.x, e.y) <= radius + 13) hurtMinion(ctx, ownerSlot, e, amount);
+    }
+  }
+}
+
+export function hurtMinion(ctx: SimContext, sourceSlot: number, e: MinionEntity, amount: number): void {
+  if (e.hp <= 0) return;
+  e.hp -= amount;
+  if (e.hp <= 0) {
+    const src = ctx.state.units[sourceSlot];
+    if (src) emitHook(ctx, (l) => l.onKillOrCrystal?.(ctx, src));
+  }
 }

@@ -141,6 +141,35 @@ export interface RingUnitState {
   damageTaken: number;
   /** 각인 · 성물 · 환생 기믹이 쓰는 타이머 · 중첩 (키는 각 시스템이 정함) */
   counters: Record<string, number>;
+  /** 이번 라운드 장착 증강 (발동 효과 판정용) */
+  loadout: UnitLoadout;
+  /** 최근 위치 · HP 기록 (0.25초마다, 시간 역행 비술용) */
+  trail: TrailPoint[];
+}
+
+export interface UnitLoadout {
+  engravings: readonly string[];
+  armory: readonly string[];
+  mythicRelic: string | null;
+}
+
+export interface TrailPoint {
+  tick: number;
+  x: number;
+  y: number;
+  hp: number;
+}
+
+/** 지연 실행 (끌어당김 · 낙인 폭발 · 잔상 폭발 등) */
+export interface RingTimer {
+  atTick: number;
+  kind: 'PULL' | 'REAPER_STRIKE' | 'MARK_BLAST' | 'RAGE_BLAST' | 'AFTERIMAGE_BLAST';
+  ownerSlot: number;
+  targetSlot: number;
+  x: number;
+  y: number;
+  value: number;
+  sourceId: string;
 }
 
 /** 스냅샷 애니메이션 코드 */
@@ -256,6 +285,7 @@ export interface RingState {
   areas: RingArea[];
   entities: RingEntityStore;
   hazard: HazardState;
+  timers: RingTimer[];
   rng: RngState;
   nextId: number;
   /** 승자 슬롯, 아직 없으면 -1 */

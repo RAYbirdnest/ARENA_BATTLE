@@ -104,14 +104,19 @@ export function getEntity(store: RingEntityStore, id: number): RingEntity | unde
   return store.list.find((e) => e.id === id);
 }
 
+/** 종류 이름 → 엔티티 타입 (해골 · 사신 기사는 같은 MinionEntity) */
+export type EntityOfType<T extends RingEntityType> = T extends 'SKELETON' | 'DEATH_KNIGHT'
+  ? MinionEntity
+  : Extract<RingEntity, { type: T }>;
+
 export function entitiesOf<T extends RingEntityType>(
   store: RingEntityStore,
   type: T,
   ownerSlot?: number
-): Extract<RingEntity, { type: T }>[] {
+): EntityOfType<T>[] {
   return store.list.filter(
-    (e): e is Extract<RingEntity, { type: T }> => e.type === type && (ownerSlot === undefined || e.ownerSlot === ownerSlot)
-  );
+    (e) => e.type === type && (ownerSlot === undefined || e.ownerSlot === ownerSlot)
+  ) as EntityOfType<T>[];
 }
 
 /** 시간이 다 됐거나 HP가 0인 엔티티를 지우고, 지운 것을 돌려준다 */

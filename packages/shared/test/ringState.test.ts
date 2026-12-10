@@ -25,6 +25,7 @@ function unit(slotId: number, x: number): RingUnitState {
     autoAttackCdSec: 0, postAttackSlowSec: 0, postAttackSlowPct: 0, windup: null, dash: null, displacement: null,
     portalCdSec: 0, actionCode: 2, actionSeq: 5, lastInputSeq: 0, input: createIdleInput(),
     damageDealt: 0, damageTaken: 0, counters: {},
+    loadout: { engravings: [], armory: [], mythicRelic: null }, trail: [],
   };
 }
 
@@ -33,7 +34,7 @@ function ring(): RingState {
     ringId: 'r1', round: 1, arenaId: 'sanctuary_courtyard', tick: 90, slots: [2, 5],
     units: { 2: unit(2, -220.4), 5: unit(5, 219.6) },
     projectiles: [], areas: [], entities: createEntityStore(),
-    hazard: { barrierRadiusPx: 333.7, crystals: [{ id: 9, x: 0, y: -170, hitsLeft: 2 }], crystalSpawnIndex: 1 },
+    hazard: { barrierRadiusPx: 333.7, crystals: [{ id: 9, x: 0, y: -170, hitsLeft: 2 }], crystalSpawnIndex: 1 }, timers: [],
     rng: createRng(1), nextId: 10, winnerSlot: -1, endReason: null, events: [],
   };
 }

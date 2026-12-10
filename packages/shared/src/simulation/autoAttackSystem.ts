@@ -3,7 +3,7 @@ import { JOBS } from '../data/jobs';
 import { canAttack, isStealthed } from '../domain/statusEffects';
 import { ACTION_CODE, RingProjectile, RingUnitState } from '../domain/ringState';
 import { MinionEntity } from '../domain/ringEntities';
-import { breakStealth, dealDamage, rawDamage, rollCrit } from './damage';
+import { breakStealth, dealDamage, hurtMinion, rawDamage, rollCrit } from './damage';
 import { angleDiff, angleTo, dist, pushOutOfCircle } from './geometry';
 import { DamageInfo, emitHook, nextId, opponentOf, SimContext, sumHook } from './simContext';
 import { hitCrystal } from './ringHazardSystem';
@@ -159,12 +159,7 @@ export function applyAutoHit(ctx: SimContext, source: RingUnitState, target: Rin
 
 /** 소환수 피해 (방어 없음). 0이 되면 파괴 훅 */
 export function damageMinion(ctx: SimContext, sourceSlot: number, e: MinionEntity, amount: number): void {
-  if (e.hp <= 0) return;
-  e.hp -= amount;
-  if (e.hp <= 0) {
-    const src = ctx.state.units[sourceSlot];
-    if (src) emitHook(ctx, (l) => l.onKillOrCrystal?.(ctx, src));
-  }
+  hurtMinion(ctx, sourceSlot, e, amount);
 }
 
 // ---------------------------------------------------------------- 투사체
