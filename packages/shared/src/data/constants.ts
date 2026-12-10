@@ -1,0 +1,69 @@
+export const SIM = {
+  TICK_RATE: 20,
+  FIXED_DT: 1 / 20,          // 0.05s
+  RTDB_SEND_HZ: 12,          // Phase 1 Firebase 경량 전송 주기
+  ARENA_RADIUS_PX: 360,
+  UNIT_RADIUS_PX: 13,
+  SPAWN_OFFSET_X: 220,
+} as const;
+
+export const MATCH_RULES = {
+  MAX_PLAYERS: 8,
+  MATCHMAKING_TIMEOUT_MS: 3500,
+  INITIAL_LIFE_FLAME: 50,
+  FAST_FORWARD_MS: 2000,
+  MYTHIC_RESONANCE_CHANCE: 0.10,
+  MAX_FATE_STONES: 3,
+  BASE_FATE_DICE: 2,
+  LOSE_STREAK_BONUS_GOLD: 250,
+  SCROLL_COST_GOLD: 500,
+  SCROLL_DISCOUNT_GOLD: 350, // 서기관의 축복(eng_e06)
+  SCROLL_PITY_THRESHOLD: 5,
+  MAX_ARMORY_SLOTS: 2,
+  MAX_MYTHIC_RELIC_SLOTS: 1,
+} as const;
+
+export const COMBAT_RULES = {
+  BASE_CRIT_MULTIPLIER: 1.65,
+  MAX_ATK_SPD: 3.0,
+  MAX_ATK_SPD_MYTHIC: 3.5,   // 광속 연격(eng_m01)
+  MIN_MOVE_SPD_PX: 70,
+  MAX_TENACITY: 0.60,
+  AUTO_ATTACK_SLOW_PCT: 0.30,        // 하위 호환용 기본 감속치
+  AUTO_ATTACK_SLOW_MELEE_PCT: 0.15,  // 근접 평타 후 감속
+  AUTO_ATTACK_SLOW_RANGED_PCT: 0.42, // 원거리 평타 후 감속
+  AUTO_ATTACK_SLOW_SEC: 0.20,
+  HOMING_LOCKOFF_DIST_PX: 75,        // 근접 유도 해제 거리
+  HOMING_MAX_DURATION_SEC: 0.14,     // 유도 최대 유지 시간
+  HOMING_MAX_TOTAL_TURN_RAD: 0.38,   // 누적 최대 회전각 (약 22°)
+  CC_DR_WINDOW_SEC: 6.0,
+  CC_DR_MIN_DURATION_SEC: 0.20,
+  MANA_CRYSTAL_SPAWN_SEC: [10, 25] as const,
+  BARRIER_SHRINK_START_SEC: 15,
+  BARRIER_SHRINK_END_SEC: 40,
+  ROUND_TIMEOUT_SEC: 45,
+  BARRIER_HEAL_REDUCTION: 0.60,
+} as const;
+
+export const PROGRESSION_RULES = {
+  MAX_SOUL_LEVEL: 10,
+  MAX_MASTERY_LEVEL: 10,
+  MAX_OVERFLOW_EXP: 300,
+  REBIRTH_CURVE_CAP: 5,
+  PROMOTION_MASTERY_LEVEL: 5,
+  // 순위별 기본 EXP (1위 ~ 8위)
+  RANK_BASE_EXP: [140, 120, 105, 90, 75, 65, 55, 45] as const,
+  ROUND_WIN_BONUS_EXP: 10,
+  // 직업 숙련도 레벨업 구간 EXP (Lv.1->2 ... Lv.9->10, 누적 4400)
+  MASTERY_LEVEL_EXP: [80, 120, 160, 240, 350, 500, 700, 950, 1300] as const,
+} as const;
+
+export type BaseJobId = 'vanguard' | 'arcanist' | 'ranger';
+export type RebirthJobId = 'berserker' | 'necromancer' | 'shadowblade';
+export type JobId = BaseJobId | RebirthJobId;
+
+export const JOB_PROMOTION_MAP: Record<BaseJobId, RebirthJobId> = {
+  vanguard: 'berserker',
+  arcanist: 'necromancer',
+  ranger: 'shadowblade',
+};

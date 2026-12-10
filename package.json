@@ -1,0 +1,14 @@
+{
+  "name": "augmentia-monorepo",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:client": "npm --workspace=@augmentia/client run dev",
+    "build:client": "npm --workspace=@augmentia/client run build",
+    "build:shared": "npm --workspace=@augmentia/shared run build",
+    "typecheck": "tsc --noEmit -p packages/shared/tsconfig.json && tsc --noEmit -p packages/client/tsconfig.json",
+    "assets:build": "node scripts/build-pixel-assets.mjs"
+  }
+}
