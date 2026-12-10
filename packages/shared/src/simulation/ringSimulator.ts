@@ -16,7 +16,9 @@ import {
   RingState,
   RingUnitState,
 } from '../domain/ringState';
-import { collectAugments, createBaseAugmentListener, writeTotalsToCounters } from './augmentEngine';
+import {
+  collectAugments, createAugmentListener, createBaseAugmentListener, handleAugmentTimer, onAugmentProjectileEnd, writeTotalsToCounters,
+} from './augmentEngine';
 import { updateAutoAttack, updateProjectiles } from './autoAttackSystem';
 import { tickTimers } from './damage';
 import { startDash, tickDashCharges, updateMovement } from './movementSystem';
@@ -114,18 +116,19 @@ export class RingSimulator {
   readonly ctx: SimContext;
   private pending = new Map<number, RingAction[]>();
   private castHandler: CastHandler | null = handleCast;
-  private timerHandlers: TimerHandler[] = [handleSkillTimer, handleRebirthTimer];
+  private timerHandlers: TimerHandler[] = [handleSkillTimer, handleRebirthTimer, handleAugmentTimer];
 
   constructor(stateOrOptions: RingState | CreateRingOptions, listeners: HookListener[] = []) {
     this.state = 'units' in stateOrOptions ? stateOrOptions : createRingState(stateOrOptions);
     this.ctx = {
       state: this.state,
       arena: ARENAS[this.state.arenaId],
-      listeners: [createBaseAugmentListener(), createArtListener(), createRebirthListener(), ...listeners],
+      listeners: [createBaseAugmentListener(), createAugmentListener(), createArtListener(), createRebirthListener(), ...listeners],
       dt: 1 / SIM.TICK_RATE,
       onSkillProjectileHit,
       onProjectileEnd: (ctx, p) => {
         onRebirthProjectileEnd(ctx, p);
+        onAugmentProjectileEnd(ctx, p);
         for (const fn of this.projectileEndHandlers) fn(ctx, p);
       },
     };

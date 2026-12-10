@@ -1,6 +1,6 @@
 import { COMBAT_RULES, SIM } from '../data/constants';
 import { applyStatus } from '../domain/statusEffects';
-import { RingEndReason, RingUnitState } from '../domain/ringState';
+import { RingEndReason, RingUnitState, totalShield } from '../domain/ringState';
 import { nextFloat } from '../domain/rng';
 import { addShield, dealDamage, healUnit } from './damage';
 import { dist, lerp } from './geometry';
@@ -23,6 +23,16 @@ export const CRYSTAL_REWARD = {
   cdReduceSec: 2,
   gold: 100,
 } as const;
+
+/** 마력 방패 전환(eng_m07)처럼 최대 HP를 보호막으로 옮긴 경우까지 포함한 실질 최대 HP */
+export function effectiveMaxHp(u: RingUnitState): number {
+  return u.stats.maxHp + (u.counters.m07Max ?? 0);
+}
+
+function effectiveHpRatio(u: RingUnitState): number {
+  const hp = u.hp + ((u.counters.m07Max ?? 0) > 0 ? totalShield(u) : 0);
+  return hp / Math.max(1, effectiveMaxHp(u));
+}
 
 const BARRIER_DPS_START = 0.06;
 const BARRIER_DPS_END = 0.12;
@@ -64,12 +74,12 @@ export function updateHazards(ctx: SimContext): void {
     if (shrinking && Math.hypot(u.x, u.y) > h.barrierRadiusPx) {
       const pct = lerp(BARRIER_DPS_START, BARRIER_DPS_END, progress);
       applyStatus(u.status, { kind: 'GRIEVOUS', durationSec: 0.3, magnitude: COMBAT_RULES.BARRIER_HEAL_REDUCTION }, { nowSec: t, tenacity: 0, sourceSlot: -1 });
-      dealDamage(ctx, -1, slot, u.stats.maxHp * pct * ctx.dt, { kind: 'HAZARD', sourceId: 'barrier', damageType: 'TRUE', isCrit: false, isAoe: false });
+      dealDamage(ctx, -1, slot, effectiveMaxHp(u) * pct * ctx.dt, { kind: 'HAZARD', sourceId: 'barrier', damageType: 'TRUE', isCrit: false, isAoe: false });
     }
 
     for (const lava of ctx.arena.lavaPools) {
       if (dist(u.x, u.y, lava.x, lava.y) <= lava.radiusPx + SIM.UNIT_RADIUS_PX * 0.5) {
-        dealDamage(ctx, -1, slot, u.stats.maxHp * lava.dpsMaxHpPct * ctx.dt, { kind: 'HAZARD', sourceId: 'lava', damageType: 'TRUE', isCrit: false, isAoe: false });
+        dealDamage(ctx, -1, slot, effectiveMaxHp(u) * lava.dpsMaxHpPct * ctx.dt, { kind: 'HAZARD', sourceId: 'lava', damageType: 'TRUE', isCrit: false, isAoe: false });
       }
     }
   }
@@ -112,8 +122,8 @@ export function checkRingEnd(ctx: SimContext): boolean {
     else winner = pickByTiebreak(ctx, ua, ub); // 동시 사망
     reason = 'KO';
   } else if (nowSec(ctx) >= COMBAT_RULES.ROUND_TIMEOUT_SEC) {
-    const ra = ua.hp / ua.stats.maxHp;
-    const rb = ub.hp / ub.stats.maxHp;
+    const ra = effectiveHpRatio(ua);
+    const rb = effectiveHpRatio(ub);
     if (Math.abs(ra - rb) > 1e-6) {
       winner = ra > rb ? a : b;
       reason = 'TIMEOUT_HP';
