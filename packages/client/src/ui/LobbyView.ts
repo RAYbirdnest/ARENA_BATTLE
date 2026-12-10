@@ -8,10 +8,11 @@ import {
   RebirthJobId,
 } from '@augmentia/shared/data/constants';
 import { JOBS } from '@augmentia/shared/data/jobs';
-import { ARCANE_ARTS, ArcaneArtId } from '@augmentia/shared/data/arcaneArts';
-import { ENGRAVINGS } from '@augmentia/shared/data/engravings';
+import { ARCANE_ARTS, ArcaneArtId, ART_UNLOCK_COST } from '@augmentia/shared/data/arcaneArts';
+import { ENGRAVINGS, ENGRAVING_UNLOCK_COST } from '@augmentia/shared/data/engravings';
 import { COSMETICS, getJobMasteryMilestones } from '@augmentia/shared/data/cosmetics';
 import {
+  calculateRebirthSoulStones,
   getEligiblePromotionJobs,
   getRequiredMasteryExp,
   getRequiredSoulExp,
@@ -243,7 +244,7 @@ export class LobbyView {
     }
 
     const nextCount = p.progression.rebirthCount + 1;
-    const rewardStones = 400 + Math.min(nextCount - 1, 4) * 100;
+    const rewardStones = calculateRebirthSoulStones(nextCount);
     const auraReward =
       nextCount === 1 ? '은빛 환생 오라' :
       nextCount === 3 ? '황금 환생 오라' :
@@ -393,7 +394,7 @@ export class LobbyView {
 
     return `
       <section class="lb-sanctuary">
-        <h3>고유 비술 해금 (수평 확장 · 450 영혼석)</h3>
+        <h3>고유 비술 해금 (수평 확장 · ${ART_UNLOCK_COST} 영혼석)</h3>
         <div class="sanctuary-grid">
           ${lockedArts.map((a) => {
             const owned = p.progression.unlockedArts.includes(a.id);
@@ -413,7 +414,7 @@ export class LobbyView {
         <div class="sanctuary-grid">
           ${unlockableEngravings.map((e) => {
             const owned = p.progression.unlockedEngravings.includes(e.id);
-            const cost = e.tier === 'RARE' ? 350 : e.tier === 'EPIC' ? 500 : 700;
+            const cost = ENGRAVING_UNLOCK_COST[e.tier];
             return `
               <div class="sanctuary-card">
                 <strong>[${e.tier}] ${e.name}</strong>

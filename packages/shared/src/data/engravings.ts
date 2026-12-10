@@ -3,6 +3,13 @@ import { JobId } from './constants';
 
 export type EngravingTier = 'RARE' | 'EPIC' | 'MYTHIC';
 
+/** 성소에서 영혼석으로 각인을 해금하는 가격 (Firestore 규칙도 같은 값을 쓴다) */
+export const ENGRAVING_UNLOCK_COST: Record<EngravingTier, number> = {
+  RARE: 350,
+  EPIC: 500,
+  MYTHIC: 700,
+};
+
 export type AugmentHookName =
   | 'passive'
   | 'onRoundStart'

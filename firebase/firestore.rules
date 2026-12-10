@@ -32,7 +32,7 @@ service cloud.firestore {
     function MAX_MASTERY_LV() { return 10; }             // PROGRESSION_RULES.MAX_MASTERY_LEVEL
     function MAX_OVERFLOW() { return 300; }              // PROGRESSION_RULES.MAX_OVERFLOW_EXP
     function PROMOTION_MASTERY_LV() { return 5; }        // PROGRESSION_RULES.PROMOTION_MASTERY_LEVEL
-    function MAX_MATCH_STONES() { return 900; }          // (200 + 라운드승×15) × 광고 2배, 약 13승까지 — [TODO] shared에 영혼석 정산 함수를 만들면 그 최댓값으로 좁힘
+    function MAX_MATCH_STONES() { return 580; }          // calculateMatchSoulStones 최댓값: (200 + 6승×15) × 광고 2배
     function MAX_MATCH_EXP() { return 600; }             // calculateMatchExp 최댓값: (140 + 6승×10) × 일일 1.5 × 광고 2
     function MAX_MILESTONE_STONES() { return 300; }      // getJobMasteryMilestones 영혼석 최댓값 (Lv.10)
     function ART_COST() { return 450; }                  // 성소 고유 비술 해금 가격 (가이드 4장)

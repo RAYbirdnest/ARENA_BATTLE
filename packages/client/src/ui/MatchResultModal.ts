@@ -1,7 +1,7 @@
 import '../styles/result.css';
 import { JobId, PROGRESSION_RULES } from '@augmentia/shared/data/constants';
 import { JOBS } from '@augmentia/shared/data/jobs';
-import { calculateMatchExp } from '@augmentia/shared/domain/progression';
+import { calculateMatchExp, calculateMatchSoulStones } from '@augmentia/shared/domain/progression';
 
 export interface MatchSummaryInput {
   jobId: JobId;
@@ -30,7 +30,11 @@ export class MatchResultModal {
       isDailyBonus: summary.isDailyBonus,
       isAdDoubled: false,
     });
-    const baseStones = Math.max(40, 200 - (summary.rank - 1) * 20) + summary.roundWins * 15;
+    const baseStones = calculateMatchSoulStones({
+      rank: summary.rank,
+      roundWins: summary.roundWins,
+      isAdDoubled: false,
+    });
 
     this.root.classList.add('open');
     this.root.innerHTML = `

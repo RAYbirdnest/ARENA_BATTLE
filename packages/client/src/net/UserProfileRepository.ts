@@ -16,10 +16,12 @@ import {
   RebirthJobId,
 } from '@augmentia/shared/data/constants';
 import { ARCANE_ARTS, ArcaneArtId } from '@augmentia/shared/data/arcaneArts';
-import { ENGRAVINGS } from '@augmentia/shared/data/engravings';
+import { ENGRAVINGS, ENGRAVING_UNLOCK_COST } from '@augmentia/shared/data/engravings';
 import { getJobMasteryMilestones } from '@augmentia/shared/data/cosmetics';
 import {
   calculateMatchExp,
+  calculateMatchSoulStones,
+  calculateRebirthSoulStones,
   executeRebirth,
   getRequiredMasteryExp,
   getRequiredSoulExp,
@@ -218,8 +220,11 @@ export class UserProfileRepository {
       isDailyBonus: params.isDailyBonus,
       isAdDoubled: params.isAdDoubled,
     });
-    const baseStones = Math.max(40, 200 - (params.rank - 1) * 20) + params.roundWins * 15;
-    const gainedSoulStones = params.isAdDoubled ? baseStones * 2 : baseStones;
+    const gainedSoulStones = calculateMatchSoulStones({
+      rank: params.rank,
+      roundWins: params.roundWins,
+      isAdDoubled: params.isAdDoubled,
+    });
 
     const updated = await runTransaction(db, async (tx) => {
       const snap = await tx.get(userRef);
@@ -328,7 +333,7 @@ export class UserProfileRepository {
       if (!res.ok) throw new Error(res.reason);
 
       const nextCount = res.nextState.rebirthCount;
-      const rebirthBonusStones = 400 + Math.min(nextCount - 1, 4) * 100;
+      const rebirthBonusStones = calculateRebirthSoulStones(nextCount);
 
       // 환생 차수별 오라 코스메틱 자동 지급
       const nextCosmetics = new Set(data.progression.ownedCosmetics);
@@ -453,7 +458,7 @@ export class UserProfileRepository {
         throw new Error('ALREADY_UNLOCKED');
       }
 
-      const cost = eng.tier === 'RARE' ? 350 : eng.tier === 'EPIC' ? 500 : 700;
+      const cost = ENGRAVING_UNLOCK_COST[eng.tier];
       if (data.economy.soulStones < cost) {
         throw new Error('INSUFFICIENT_SOUL_STONES');
       }

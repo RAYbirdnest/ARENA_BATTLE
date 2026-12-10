@@ -47,11 +47,39 @@ export function calculateMatchExp(params: {
 }): number {
   const rankIdx = Math.max(0, Math.min(7, params.rank - 1));
   const base = PROGRESSION_RULES.RANK_BASE_EXP[rankIdx] ?? 45;
-  const winBonus = Math.min(6, Math.max(0, params.roundWins)) * PROGRESSION_RULES.ROUND_WIN_BONUS_EXP;
+  const winBonus = clampRoundWins(params.roundWins) * PROGRESSION_RULES.ROUND_WIN_BONUS_EXP;
   let total = base + winBonus;
   if (params.isDailyBonus) total = Math.round(total * 1.5);
   if (params.isAdDoubled) total *= 2;
   return total;
+}
+
+function clampRoundWins(roundWins: number): number {
+  return Math.min(PROGRESSION_RULES.MAX_BONUS_ROUND_WINS, Math.max(0, Math.floor(roundWins)));
+}
+
+/**
+ * 매치 종료 시 획득 영혼석 산출 (UserProfileRepository · MatchResultModal 공용)
+ * 라운드 승리 보너스는 EXP와 같이 6승까지만 센다.
+ */
+export function calculateMatchSoulStones(params: {
+  rank: number;          // 1 ~ 8
+  roundWins: number;
+  isAdDoubled: boolean;
+}): number {
+  const rank = Math.max(1, Math.min(8, Math.floor(params.rank)));
+  const base = Math.max(
+    PROGRESSION_RULES.MATCH_STONES_MIN,
+    PROGRESSION_RULES.MATCH_STONES_FIRST - (rank - 1) * PROGRESSION_RULES.MATCH_STONES_PER_RANK
+  );
+  const total = base + clampRoundWins(params.roundWins) * PROGRESSION_RULES.ROUND_WIN_BONUS_STONES;
+  return params.isAdDoubled ? total * 2 : total;
+}
+
+/** 환생 보상 영혼석 (nextRebirthCount: 이번 환생 후 차수, 1부터) */
+export function calculateRebirthSoulStones(nextRebirthCount: number): number {
+  const step = Math.min(Math.max(0, nextRebirthCount - 1), PROGRESSION_RULES.REBIRTH_STONES_STEP_CAP);
+  return PROGRESSION_RULES.REBIRTH_STONES_BASE + step * PROGRESSION_RULES.REBIRTH_STONES_STEP;
 }
 
 /** 현재 환생 시 전직 해금 가능한 상위 직업 목록 반환 */

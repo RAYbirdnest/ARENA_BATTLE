@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { JobId, PROGRESSION_RULES } from '../src/data/constants';
 import {
   calculateMatchExp,
+  calculateMatchSoulStones,
+  calculateRebirthSoulStones,
   executeRebirth,
   getEligiblePromotionJobs,
   getRequiredMasteryExp,
@@ -67,6 +69,27 @@ describe('매치 EXP 정산', () => {
   it('순위가 범위를 벗어나도 안전하게 처리', () => {
     expect(calculateMatchExp({ rank: 0, roundWins: 0, isDailyBonus: false, isAdDoubled: false })).toBe(140);
     expect(calculateMatchExp({ rank: 20, roundWins: 0, isDailyBonus: false, isAdDoubled: false })).toBe(45);
+  });
+});
+
+describe('매치 · 환생 영혼석', () => {
+  it('1위 200, 순위당 -20, 최소 40, 라운드 승리당 +15 (6승까지)', () => {
+    expect(calculateMatchSoulStones({ rank: 1, roundWins: 0, isAdDoubled: false })).toBe(200);
+    expect(calculateMatchSoulStones({ rank: 8, roundWins: 0, isAdDoubled: false })).toBe(60);
+    expect(calculateMatchSoulStones({ rank: 3, roundWins: 2, isAdDoubled: false })).toBe(190);
+    expect(calculateMatchSoulStones({ rank: 1, roundWins: 10, isAdDoubled: false })).toBe(290);
+  });
+
+  it('최댓값 580 (1위 · 6승 · 광고 2배) — Firestore 규칙 MAX_MATCH_STONES와 같아야 함', () => {
+    expect(calculateMatchSoulStones({ rank: 1, roundWins: 99, isAdDoubled: true })).toBe(580);
+  });
+
+  it('최솟값 60은 Firestore 규칙 하한 40 이상', () => {
+    expect(calculateMatchSoulStones({ rank: 8, roundWins: 0, isAdDoubled: false })).toBeGreaterThanOrEqual(40);
+  });
+
+  it('환생 보상 400 / 500 / 600 / 700 / 800 이후 800 고정', () => {
+    expect([1, 2, 3, 4, 5, 6, 9].map(calculateRebirthSoulStones)).toEqual([400, 500, 600, 700, 800, 800, 800]);
   });
 });
 

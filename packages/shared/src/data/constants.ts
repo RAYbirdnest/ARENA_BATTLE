@@ -54,6 +54,17 @@ export const PROGRESSION_RULES = {
   // 순위별 기본 EXP (1위 ~ 8위)
   RANK_BASE_EXP: [140, 120, 105, 90, 75, 65, 55, 45] as const,
   ROUND_WIN_BONUS_EXP: 10,
+  /** EXP · 영혼석 라운드 승리 보너스를 세는 최대 승수 */
+  MAX_BONUS_ROUND_WINS: 6,
+  // 매치 정산 영혼석: max(최소, 1위 기본 - (순위-1) × 감소) + 라운드 승리 × 보너스
+  MATCH_STONES_FIRST: 200,
+  MATCH_STONES_PER_RANK: 20,
+  MATCH_STONES_MIN: 40,
+  ROUND_WIN_BONUS_STONES: 15,
+  // 환생 보상 영혼석: 기본 + min(차수-1, 상한) × 증가
+  REBIRTH_STONES_BASE: 400,
+  REBIRTH_STONES_STEP: 100,
+  REBIRTH_STONES_STEP_CAP: 4,
   // 직업 숙련도 레벨업 구간 EXP (Lv.1->2 ... Lv.9->10, 누적 4400)
   MASTERY_LEVEL_EXP: [80, 120, 160, 240, 350, 500, 700, 950, 1300] as const,
 } as const;
