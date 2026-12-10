@@ -1,0 +1,93 @@
+import { ArcaneArtId } from '../data/arcaneArts';
+import { CompactRingSnapshot, RingEvent, RingInput } from '../domain/ringState';
+import { MatchPhase, MatchPublicState } from '../simulation/matchDirector';
+
+// =============================================================================
+// 클라이언트 ↔ 매치 서버 공용 계약 (가이드 5장 규칙 2)
+//
+// 클라이언트 UI와 Phaser 씬은 이 인터페이스로만 매치와 통신한다.
+// 구현체: LocalBotTransport(로컬 연습전) · FirebaseMatchTransport(1단계) · ColyseusMatchTransport(2단계)
+// 구현체를 바꿔도 이 파일과 UI 코드는 그대로다.
+// =============================================================================
+
+/** 정비 단계 명령 */
+export type ClientCommand =
+  | { type: 'PICK_DRAFT'; optionIndex: number }
+  | { type: 'REROLL_DRAFT' }
+  | { type: 'BUY_SCROLL' }
+  | { type: 'SELECT_ART'; artId: ArcaneArtId }
+  | { type: 'SET_READY'; ready: boolean };
+
+export type ClientCommandType = ClientCommand['type'];
+
+/** 네트워크로 보낼 때 명령 봉투 (중복 처리 방지용 순번) */
+export interface CommandEnvelope {
+  slotId: number;
+  seq: number;
+  cmd: ClientCommand;
+  sentAt: number;
+}
+
+export type ConnectionState = 'CONNECTING' | 'CONNECTED' | 'RECONNECTING' | 'DISCONNECTED';
+
+/** 내가 들어간 링 정보 (전투 페이즈 시작 시) */
+export interface RingAssignment {
+  ringId: string;
+  round: number;
+  arenaId: string;
+  slots: readonly [number, number];
+  /** 상대가 영혼 잔상 · 봇이면 true (로컬에서 시뮬레이션) */
+  vsAi: boolean;
+}
+
+/** 오디오 · 연출용 이벤트 */
+export type MatchEvent =
+  | { type: 'RING'; event: RingEvent }
+  | { type: 'RING_START'; ring: RingAssignment }
+  | { type: 'PHASE'; phase: MatchPhase; round: number }
+  | { type: 'ELIMINATED'; slotId: number; placement: number }
+  | { type: 'MATCH_END'; placement: number; roundWins: number };
+
+export type Unsubscribe = () => void;
+
+export interface IMatchTransport {
+  /** 이 클라이언트의 슬롯 (입장 전에는 -1) */
+  readonly mySlotId: number;
+
+  /** 매치 입장 (매칭 완료 후 호출) */
+  joinArena(): Promise<void>;
+  /** 매치에서 나가기 (구독 해제 · 연결 종료) */
+  leave(): void;
+
+  /** 정비 단계 명령 */
+  sendCommand(cmd: ClientCommand): void;
+  /** 전투 입력 (이동 · 조준 · 스킬 · 대쉬) */
+  sendInput(input: RingInput): void;
+
+  onMatchState(cb: (state: MatchPublicState) => void): Unsubscribe;
+  onRingSnapshot(cb: (snap: CompactRingSnapshot) => void): Unsubscribe;
+  onEvent(cb: (event: MatchEvent) => void): Unsubscribe;
+  onConnectionState(cb: (state: ConnectionState) => void): Unsubscribe;
+}
+
+/** 구현체에서 콜백 목록을 관리할 때 쓰는 작은 도우미 */
+export class Emitter<T> {
+  private listeners = new Set<(value: T) => void>();
+
+  on(cb: (value: T) => void): Unsubscribe {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  emit(value: T): void {
+    for (const cb of [...this.listeners]) cb(value);
+  }
+
+  clear(): void {
+    this.listeners.clear();
+  }
+
+  get size(): number {
+    return this.listeners.size;
+  }
+}

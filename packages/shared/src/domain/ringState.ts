@@ -71,6 +71,12 @@ export interface ActiveDashState {
   chase: boolean;
   /** 투사체 베어내기 쿨 환급을 이번 대쉬에서 이미 받았는가 */
   cleaveRefunded: boolean;
+  /** 'DASH' = Space 대쉬, 'SKILL' = 돌진 · 도약 스킬의 이동 */
+  source: 'DASH' | 'SKILL';
+  /** 스킬 이동이면 스킬 ID (경로 · 착지 판정용) */
+  skillId: string | null;
+  /** 돌진 스킬이 이미 적을 맞혔는가 */
+  skillHitDone: boolean;
 }
 
 /** 평타 선딜 · 스킬 시전 중 */
@@ -80,7 +86,13 @@ export interface WindupState {
   slot: SkillSlot | 'ART' | null;
   aimX: number;
   aimY: number;
-  targetSlot: number | null;
+  /** 평타 대상: 유닛(슬롯) · 소환수(엔티티 ID) · 마나의 샘(ID) */
+  targetKind: 'UNIT' | 'ENTITY' | 'CRYSTAL' | null;
+  targetId: number;
+  /** 근접 평타 선딜 시작 때 바라본 각도 (부채꼴 판정 기준) */
+  facingAtStartRad: number;
+  /** 모바일 짧은 탭: 시전 순간 적 방향으로 초기 각도만 보정 */
+  quickTap: boolean;
 }
 
 /** 넉백 · 끌어당김 · 바람길 등 강제 이동 */
@@ -192,6 +204,9 @@ export interface RingArea {
   damage: number;
   damageType: DamageType;
   applies: readonly StatusApplySpec[];
+  /** 지속 장판이 끝날 때 안에 있는 적에게 거는 효과 */
+  endApplies: readonly StatusApplySpec[];
+  endDamage: number;
 }
 
 // ---------------------------------------------------------------- 결계 환경
