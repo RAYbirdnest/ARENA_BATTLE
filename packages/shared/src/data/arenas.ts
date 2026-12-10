@@ -3,8 +3,10 @@ import { SIM } from './constants';
 // =============================================================================
 // 결투 결계 4종 — 지형 5종(석주 · 수풀 · 차원문 · 바람길 · 용암)
 //
-// 좌표계: 원형 결계 중심이 (0, 0), 반지름 SIM.ARENA_RADIUS_PX(360). 오른쪽 +x, 아래쪽 +y.
-// 두 플레이어는 (−220, 0)과 (+220, 0)에서 시작한다(SIM.SPAWN_OFFSET_X).
+// 좌표계: 원형 결계 중심이 (0, 0), 반지름 SIM.ARENA_RADIUS_PX(470). 오른쪽 +x, 아래쪽 +y.
+// 두 플레이어는 (−285, 0)과 (+285, 0)에서 시작한다(SIM.SPAWN_OFFSET_X).
+// 아래 배치 좌표는 반지름 360 기준으로 적고, scaleArena()가 실제 반지름에 맞춰 위치만 넓힌다
+// (석주 · 수풀 · 용암 같은 지형 크기는 그대로라 넓어진 만큼 움직일 공간이 늘어난다).
 // R1은 성소 안뜰로 고정, 이후 라운드는 순환(ARENA_ROTATION).
 // 결계 이름 · 지형 종류는 가이드 기준, 배치 좌표와 수치는 [초안]이다.
 // =============================================================================
@@ -68,9 +70,27 @@ export interface ArenaDef {
 }
 
 const R = SIM.ARENA_RADIUS_PX;
+/** 배치 좌표를 적은 기준 반지름 */
+const LAYOUT_RADIUS = 360;
+
+function scaleArena(a: ArenaDef): ArenaDef {
+  const k = R / LAYOUT_RADIUS;
+  const at = <T extends Point>(v: T): T => ({ ...v, x: Math.round(v.x * k), y: Math.round(v.y * k) });
+  return {
+    ...a,
+    radiusPx: R,
+    crystalSpawns: a.crystalSpawns.map(at),
+    pillars: a.pillars.map(at),
+    bushes: a.bushes.map(at),
+    portals: a.portals.map((pp) => ({ ...pp, a: at(pp.a), b: at(pp.b) })),
+    windLanes: a.windLanes.map((w) => ({ ...w, from: at(w.from), to: at(w.to) })),
+    lavaPools: a.lavaPools.map(at),
+  };
+}
+
 const SPAWNS: readonly [Point, Point] = [{ x: -SIM.SPAWN_OFFSET_X, y: 0 }, { x: SIM.SPAWN_OFFSET_X, y: 0 }];
 
-export const ARENAS: Record<ArenaId, ArenaDef> = {
+const ARENA_LAYOUTS: Record<ArenaId, ArenaDef> = {
   sanctuary_courtyard: {
     id: 'sanctuary_courtyard',
     name: '성소 안뜰',
@@ -152,6 +172,10 @@ export const ARENAS: Record<ArenaId, ArenaDef> = {
     ],
   },
 };
+
+export const ARENAS: Record<ArenaId, ArenaDef> = Object.fromEntries(
+  Object.entries(ARENA_LAYOUTS).map(([id, a]) => [id, scaleArena(a)]),
+) as Record<ArenaId, ArenaDef>;
 
 export const ARENA_IDS: readonly ArenaId[] = ['sanctuary_courtyard', 'mistveil_grove', 'rift_observatory', 'cinder_gale_pass'];
 

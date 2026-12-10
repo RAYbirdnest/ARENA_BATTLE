@@ -44,6 +44,8 @@ export interface DraftOffer {
   options: DraftOption[];
   /** 이 드래프트에서 이미 리롤한 횟수 */
   rerolls: number;
+  /** 상점의 모루로 연 드래프트인가 (화면 제목용) */
+  fromAnvil?: boolean;
 }
 
 export interface TournamentPlayer {
@@ -67,6 +69,8 @@ export interface TournamentPlayer {
   ready: boolean;
   engravings: string[];
   armory: string[];
+  /** 정비 상점 무구 진열대 (라운드마다 새로 뽑음, 산 무구는 빠진다). RTDB는 빈 배열을 지우므로 선택 필드 */
+  armoryShop?: string[];
   mythicRelic: string | null;
   scrolls: string[];
   /** 성광 없이 스크롤을 산 횟수 */
@@ -235,6 +239,12 @@ export class MatchDirector {
       case 'BUY_SCROLL':
         result = this.buyScroll(p);
         break;
+      case 'BUY_ANVIL':
+        result = this.buyAnvil(p);
+        break;
+      case 'BUY_ARMORY':
+        result = this.buyArmory(p, cmd.relicId);
+        break;
       case 'SELECT_ART':
         if (p.engravings.includes('eng_m05')) result = { ok: false, reason: 'ART_LOCKED_BY_ENGRAVING' };
         else if (!p.unlockedArts.includes(cmd.artId)) result = { ok: false, reason: 'ART_NOT_UNLOCKED' };
@@ -265,8 +275,9 @@ export class MatchDirector {
         p.engravings.push(opt.id);
         break;
       case 'ARMORY':
-        if (p.armory.length >= MATCH_RULES.MAX_ARMORY_SLOTS) p.armory.shift();
-        p.armory.push(opt.id);
+        this.equipArmory(p, opt.id);
+        // 진열대에 같은 무구가 있으면 뺀다 (중복 구매 방지)
+        if (p.armoryShop?.includes(opt.id)) p.armoryShop = p.armoryShop.filter((id) => id !== opt.id);
         break;
       case 'MYTHIC_RELIC':
         p.mythicRelic = opt.id;
@@ -295,9 +306,9 @@ export class MatchDirector {
       const tier = (draft.options[0]?.tier ?? 'SILVER') as 'SILVER' | 'GOLD' | 'PRISMATIC';
       next = generateScrollDraft(this.rng, p.scrollPity, 0, tier).offer;
     } else {
-      next = generateRelicDraft(this.rng, draft.kind === 'ARMORY' ? 'ARMORY' : 'MYTHIC_RELIC', [...p.armory, ...(p.mythicRelic ? [p.mythicRelic] : [])], exclude);
+      next = generateRelicDraft(this.rng, draft.kind === 'ARMORY' ? 'ARMORY' : 'MYTHIC_RELIC', this.ownedRelics(p), exclude);
     }
-    p.activeDraft = this.recommend(p, { ...next, rerolls: draft.rerolls + 1 });
+    p.activeDraft = this.recommend(p, { ...next, rerolls: draft.rerolls + 1, ...(draft.fromAnvil ? { fromAnvil: true } : {}) });
     return { ok: true };
   }
 
@@ -310,6 +321,39 @@ export class MatchDirector {
     p.scrollPity = res.nextPity;
     p.activeDraft = this.recommend(p, res.offer);
     p.ready = false;
+    return { ok: true };
+  }
+
+  private ownedRelics(p: TournamentPlayer): string[] {
+    return [...p.armory, ...(p.mythicRelic ? [p.mythicRelic] : [])];
+  }
+
+  /** 무구 장착: 칸이 가득 차면 가장 먼저 얻은 무구를 바꾼다 (무구 상자 선택과 같은 규칙) */
+  private equipArmory(p: TournamentPlayer, id: string): void {
+    if (p.armory.length >= MATCH_RULES.MAX_ARMORY_SLOTS) p.armory.shift();
+    p.armory.push(id);
+  }
+
+  /** 모루: 무구 3개 중 하나를 고르는 드래프트를 연다 (운명의 주사위로 다시 뽑기 가능) */
+  private buyAnvil(p: TournamentPlayer): CommandResult {
+    if (p.activeDraft) return { ok: false, reason: 'DRAFT_PENDING' };
+    if (p.gold < MATCH_RULES.ANVIL_COST_GOLD) return { ok: false, reason: 'NOT_ENOUGH_GOLD' };
+    p.gold -= MATCH_RULES.ANVIL_COST_GOLD;
+    p.activeDraft = this.recommend(p, { ...generateRelicDraft(this.rng, 'ARMORY', this.ownedRelics(p)), fromAnvil: true });
+    p.ready = false;
+    return { ok: true };
+  }
+
+  /** 진열대의 무구를 바로 구매 */
+  private buyArmory(p: TournamentPlayer, relicId: string): CommandResult {
+    if (p.activeDraft) return { ok: false, reason: 'DRAFT_PENDING' };
+    const shop = p.armoryShop ?? [];
+    if (!shop.includes(relicId)) return { ok: false, reason: 'NOT_IN_SHOP' };
+    if (p.armory.includes(relicId)) return { ok: false, reason: 'ALREADY_OWNED' };
+    if (p.gold < MATCH_RULES.ARMORY_SHOP_COST_GOLD) return { ok: false, reason: 'NOT_ENOUGH_GOLD' };
+    p.gold -= MATCH_RULES.ARMORY_SHOP_COST_GOLD;
+    p.armoryShop = shop.filter((id) => id !== relicId);
+    this.equipArmory(p, relicId);
     return { ok: true };
   }
 
@@ -367,10 +411,12 @@ export class MatchDirector {
     for (const p of this.alivePlayers()) {
       p.gold += MATCH_RULES.ROUND_INCOME_GOLD;
       p.ready = false;
+      p.armoryShop = generateRelicDraft(this.rng, 'ARMORY', this.ownedRelics(p)).options
+        .slice(0, MATCH_RULES.ARMORY_SHOP_SIZE).map((o) => o.id);
       if (kind === 'ENGRAVING' && engravingTier) {
         p.activeDraft = this.recommend(p, generateEngravingDraft(this.rng, { jobId: p.jobId, tier: engravingTier.tier, unlockedEngravings: p.unlockedEngravings, owned: p.engravings }));
       } else if (kind === 'ARMORY' || kind === 'MYTHIC_RELIC') {
-        p.activeDraft = this.recommend(p, generateRelicDraft(this.rng, kind, [...p.armory, ...(p.mythicRelic ? [p.mythicRelic] : [])]));
+        p.activeDraft = this.recommend(p, generateRelicDraft(this.rng, kind, this.ownedRelics(p)));
       } else {
         p.activeDraft = null;
       }
@@ -382,7 +428,7 @@ export class MatchDirector {
     return withRecommendation(offer, { jobId: p.jobId, engravings: p.engravings, armory: p.armory, mythicRelic: p.mythicRelic });
   }
 
-  /** 봇 정비: 추천 카드 선택(사람에게 보이는 추천과 같은 기준), 골드가 있으면 스크롤 1장, 준비 완료 */
+  /** 봇 정비: 추천 카드 선택(사람에게 보이는 추천과 같은 기준), 무구 칸이 비면 모루, 골드가 남으면 스크롤 1장, 준비 완료 */
   private playBotPrep(p: TournamentPlayer): void {
     const pickBest = () => {
       const d = p.activeDraft;
@@ -390,6 +436,10 @@ export class MatchDirector {
       this.pickDraft(p, Math.max(0, d.options.findIndex((o) => o.recommended)));
     };
     pickBest();
+    if (p.armory.length < MATCH_RULES.MAX_ARMORY_SLOTS && p.gold >= MATCH_RULES.ANVIL_COST_GOLD) {
+      this.buyAnvil(p);
+      pickBest();
+    }
     if (p.gold >= scrollCostFor(p) + 100) {
       this.buyScroll(p);
       pickBest();

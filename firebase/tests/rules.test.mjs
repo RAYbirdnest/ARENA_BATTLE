@@ -651,7 +651,11 @@ if (passed !== results.length) {
   process.exit(1);
 }
 
+if (!process.env.BUDGET) process.exit(0);
+
 // ================================================================= 식 여유 측정 (참고용 — 결과는 통과 여부에 영향 없음)
+// 에뮬레이터를 60번 가까이 다시 띄워서 오래 걸리므로 평소엔 건너뛴다. 규칙을 크게 바꿨을 때만:
+//   BUDGET=1 firebase emulators:exec --only firestore --project demo-augmentia "npm --prefix firebase/tests test"
 // 규칙은 요청 한 번에 식을 1000개까지만 평가한다. 무거운 요청이 한도까지 얼마나 남았는지 대략 잰다.
 // 방법: allow 조건 앞에 "1을 K번 더하는" 식을 붙여 여전히 통과하는 최대 K를 찾는다.
 //       읽기(get) 요청은 규칙 비용이 거의 없으므로, 읽기에서 찾은 K로 "더하기 1번 = 식 몇 개"를 맞춘다.

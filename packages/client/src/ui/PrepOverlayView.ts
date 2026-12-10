@@ -5,11 +5,15 @@ import { ARCANE_ARTS, ArcaneArtId } from '@augmentia/shared/data/arcaneArts';
 import { ENGRAVINGS } from '@augmentia/shared/data/engravings';
 import { RELICS } from '@augmentia/shared/data/relics';
 import { MatchPublicState, TournamentPlayer } from '@augmentia/shared/simulation/matchDirector';
+import { tipAttrs } from './Tooltip';
+import { artTip, relicTip } from './skillTips';
 
 export interface PrepUiCallbacks {
   onPickDraft: (optionIndex: number) => void;
   onReroll: () => void;
   onBuyScroll: () => void;
+  onBuyAnvil: () => void;
+  onBuyArmory: (relicId: string) => void;
   onSelectArt: (artId: ArcaneArtId) => void;
   onToggleReady: (ready: boolean) => void;
 }
@@ -68,6 +72,7 @@ export class PrepOverlayView {
     const scrollCost = hasScribe ? MATCH_RULES.SCROLL_DISCOUNT_GOLD : MATCH_RULES.SCROLL_COST_GOLD;
     const canBuyScroll = me.activeDraft === null && me.gold >= scrollCost;
     const lockArt = me.engravings.includes('eng_m05');
+    const canBuyAnvil = me.activeDraft === null && me.gold >= MATCH_RULES.ANVIL_COST_GOLD;
 
     const html = `
       <div class="prep-topbar">
@@ -98,11 +103,15 @@ export class PrepOverlayView {
             const art = ARCANE_ARTS[id as ArcaneArtId];
             if (!art) return '';
             const active = me.artId === art.id ? 'active' : '';
-            return `<button class="prep-art-btn ${active}" data-art-id="${art.id}" ${lockArt ? 'disabled' : ''}>${art.name}</button>`;
+            return `<button class="prep-art-btn ${active}" data-art-id="${art.id}" ${tipAttrs(artTip(art.id))} ${lockArt ? 'disabled' : ''}>${art.name}</button>`;
           }).join('')}
         </div>
 
         <div class="prep-actions">
+          <button id="btn-buy-anvil" class="prep-btn gold" ${canBuyAnvil ? '' : 'disabled'}
+            ${tipAttrs({ title: '🔨 모루', meta: `${MATCH_RULES.ANVIL_COST_GOLD}G`, body: '무구 3개 중 하나를 골라 장착해요. 운명의 주사위로 다시 뽑을 수 있어요. 무구 칸이 가득 차 있으면 가장 먼저 얻은 무구와 바뀌어요.' })}>
+            🔨 모루 (${MATCH_RULES.ANVIL_COST_GOLD}G)
+          </button>
           <button id="btn-buy-scroll" class="prep-btn gold" ${canBuyScroll ? '' : 'disabled'}>
             📜 스크롤 구매 (${scrollCost}G) · 천장 ${me.scrollPity}/${MATCH_RULES.SCROLL_PITY_THRESHOLD}
           </button>
@@ -136,9 +145,10 @@ export class PrepOverlayView {
       SCROLL: '마법 스크롤 선택',
     };
 
+    const title = draft.fromAnvil ? '🔨 모루 — 무구 선택' : titleMap[draft.kind];
     return `
       <div class="draft-header">
-        <h3>${titleMap[draft.kind]}</h3>
+        <h3>${title}</h3>
         <button id="btn-reroll" class="prep-btn" ${me.fateDice > 0 ? '' : 'disabled'}>
           🎲 운명의 주사위 (${me.fateDice})
         </button>
@@ -158,16 +168,41 @@ export class PrepOverlayView {
 
   private renderIdleBuildPanel(me: TournamentPlayer): string {
     const engs = me.engravings.map((id) => ENGRAVINGS[id]?.name ?? id).join(', ') || '없음';
+    const relicBadge = (id: string, star = false) =>
+      `<span class="prep-badge" ${tipAttrs(relicTip(id))}>${star ? '★ ' : ''}${RELICS[id]?.name ?? id}</span>`;
     const items = [
-      ...me.armory.map((id) => RELICS[id]?.name ?? id),
-      ...(me.mythicRelic ? [`★ ${RELICS[me.mythicRelic]?.name}`] : []),
-    ].join(', ') || '없음';
+      ...me.armory.map((id) => relicBadge(id)),
+      ...(me.mythicRelic ? [relicBadge(me.mythicRelic, true)] : []),
+    ].join('') || '없음';
     return `
       <div class="idle-summary">
         <div><strong>내 각인:</strong> ${engs}</div>
         <div><strong>장착 무구/성물:</strong> ${items}</div>
         <div><strong>누적 스크롤:</strong> ${me.scrolls.length}장</div>
-        <p class="idle-hint">남는 골드로 스크롤을 구매하거나 고유 비술을 교체한 뒤 [전투 준비 완료]를 누르세요.</p>
+      </div>
+      ${this.renderShop(me)}
+    `;
+  }
+
+  /** 무구 진열대: 라운드마다 바뀌는 무구를 골드로 바로 산다 */
+  private renderShop(me: TournamentPlayer): string {
+    const max = MATCH_RULES.MAX_ARMORY_SLOTS;
+    const cost = MATCH_RULES.ARMORY_SHOP_COST_GOLD;
+    const full = me.armory.length >= max;
+    const oldest = full ? RELICS[me.armory[0] ?? '']?.name ?? '' : '';
+    const cards = (me.armoryShop ?? []).map((id) => RELICS[id]).filter((r) => r !== undefined).map((r) => `
+      <div class="shop-card">
+        <div class="card-name">${r.name}</div>
+        <div class="card-desc">${r.desc}</div>
+        <button class="prep-btn gold" data-buy-armory="${r.id}" ${me.gold >= cost ? '' : 'disabled'}>💰 ${cost}G</button>
+      </div>`).join('');
+    return `
+      <div class="shop">
+        <div class="shop-head">
+          <strong>🛒 무구 진열대</strong>
+          <span>무구 칸 ${me.armory.length}/${max}${full ? ` · 사면 「${oldest}」와 교체` : ''} · 다음 라운드에 새로 진열</span>
+        </div>
+        <div class="shop-grid">${cards || '<div class="shop-empty">이번 라운드 진열대를 모두 샀어요. 🔨 모루로 무구를 더 얻을 수 있어요.</div>'}</div>
       </div>
     `;
   }
@@ -182,6 +217,13 @@ export class PrepOverlayView {
 
     const scrollBtn = this.root.querySelector<HTMLButtonElement>('#btn-buy-scroll');
     if (scrollBtn) scrollBtn.onclick = () => this.cb.onBuyScroll();
+
+    const anvilBtn = this.root.querySelector<HTMLButtonElement>('#btn-buy-anvil');
+    if (anvilBtn) anvilBtn.onclick = () => this.cb.onBuyAnvil();
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-buy-armory]').forEach((btn) => {
+      btn.onclick = () => this.cb.onBuyArmory(btn.dataset.buyArmory ?? '');
+    });
 
     const readyBtn = this.root.querySelector<HTMLButtonElement>('#btn-ready');
     if (readyBtn) readyBtn.onclick = () => this.cb.onToggleReady(!me.ready);

@@ -16,6 +16,8 @@ import { StandingsView } from './ui/StandingsView';
 import { audioManager } from './audio/AudioManager';
 import { bindAudioToTransport } from './audio/AudioEventBridge';
 import { getServerNowMs } from './net/firebaseClient';
+import { setTip, tooltips } from './ui/Tooltip';
+import { artTip, dashTip, skillTip } from './ui/skillTips';
 
 const uiMount = document.body;
 const arenaScene = new ArenaScene();
@@ -62,6 +64,14 @@ const prepView = new PrepOverlayView(uiMount, {
     audioManager.playSfx('ui_click');
     activeTransport?.sendCommand({ type: 'BUY_SCROLL' });
   },
+  onBuyAnvil: () => {
+    audioManager.playSfx('ui_click');
+    activeTransport?.sendCommand({ type: 'BUY_ANVIL' });
+  },
+  onBuyArmory: (relicId) => {
+    audioManager.playSfx('draft_pick');
+    activeTransport?.sendCommand({ type: 'BUY_ARMORY', relicId });
+  },
   onSelectArt: (artId) => {
     audioManager.playSfx('ui_click');
     activeTransport?.sendCommand({ type: 'SELECT_ART', artId });
@@ -75,15 +85,29 @@ const standings = new StandingsView(uiMount);
 
 const fmtCd = (cd10: number) => (cd10 <= 0 ? 'READY' : `${(cd10 / 10).toFixed(1)}s`);
 
+/** 스킬 칸(PC)과 모바일 버튼에 같은 툴팁을 단다. 모바일 버튼은 전투 중엔 누르면 시전이라 툴팁을 끈다 */
+function setSlotTip(key: 'q' | 'e' | 'r' | 'dash' | 'art', mobileSlot: string, tip: Parameters<typeof setTip>[1]): void {
+  setTip(document.getElementById(`sk-${key}`), tip);
+  const m = document.querySelector(`[data-skill-slot="${mobileSlot}"]`);
+  setTip(m, tip);
+  m?.setAttribute('data-tip-combat-off', '');
+}
+
+function setArtName(artId: keyof typeof ARCANE_ARTS): void {
+  setTxt('nm-art', ARCANE_ARTS[artId]?.name ?? '비술');
+  setSlotTip('art', 'ART', artTip(artId));
+}
+
 function setSkillNames(jobId: JobId, artId: keyof typeof ARCANE_ARTS): void {
   const skills = getJobSkills(jobId);
   setTxt('nm-q', skills.Q.name);
   setTxt('nm-e', skills.E.name);
   setTxt('nm-r', skills.R.name);
-  setTxt('nm-art', ARCANE_ARTS[artId]?.name ?? '비술');
-  for (const [key, def] of [['q', skills.Q], ['e', skills.E], ['r', skills.R]] as const) {
-    document.getElementById(`sk-${key}`)?.setAttribute('title', `${def.name}: ${def.desc}`);
-  }
+  setSlotTip('q', 'Q', skillTip(jobId, 'Q'));
+  setSlotTip('e', 'E', skillTip(jobId, 'E'));
+  setSlotTip('r', 'R', skillTip(jobId, 'R'));
+  setSlotTip('dash', 'DASH', dashTip(jobId));
+  setArtName(artId);
 }
 
 function updateCombatHud(snap: CompactRingSnapshot, mySlotId: number): void {
@@ -110,7 +134,8 @@ function updateCombatHud(snap: CompactRingSnapshot, mySlotId: number): void {
 function onMatchState(state: MatchPublicState, mySlotId: number): void {
   lastState = state;
   const me = state.players.find((p) => p.slotId === mySlotId);
-  if (me) setTxt('nm-art', ARCANE_ARTS[me.artId]?.name ?? '비술');
+  if (me) setArtName(me.artId);
+  tooltips.setCombatActive(state.phase === 'COMBAT');
   prepView.render(state, mySlotId, getServerNowMs());
   standings.render(state, mySlotId);
   if (state.phase === 'PREP') setTxt('txt-status', `R${state.round} 정비`);
@@ -131,6 +156,8 @@ function mountMatch(transport: IMatchTransport, opts: MatchMountOptions): void {
   });
   const myJob = opts.jobOf(transport.mySlotId) ?? 'vanguard';
   setSkillNames(myJob, app.currentArt());
+  // 연습전은 상태(정비 · 전투) 알림 없이 바로 전투라 전투 중으로 시작한다
+  tooltips.setCombatActive(true);
   setTxt('txt-status', opts.mode === 'PRACTICE' ? '🤖 1v1 연습전' : '⚔️ 8인 아레나');
   arenaScene.attachTransport({
     transport,
@@ -152,6 +179,7 @@ function unmountMatch(): void {
   activeTransport = null;
   lastState = null;
   prepView.hide();
+  tooltips.setCombatActive(false);
   standings.hide();
 }
 
@@ -178,6 +206,7 @@ const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID ?? '',
 };
 
+tooltips.install();
 const app = new LobbyAppController();
 void audioManager.preloadConfiguredAssets();
 app.boot(firebaseConfig, uiMount, { mountMatch, unmountMatch }).catch((err: unknown) => {

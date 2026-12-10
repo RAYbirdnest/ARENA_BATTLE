@@ -9,6 +9,8 @@ import {
 } from '@augmentia/shared/data/constants';
 import { JOBS } from '@augmentia/shared/data/jobs';
 import { ARCANE_ARTS, ArcaneArtId, ART_UNLOCK_COST } from '@augmentia/shared/data/arcaneArts';
+import { tipAttrs } from './Tooltip';
+import { artTip } from './skillTips';
 import { ENGRAVINGS, ENGRAVING_UNLOCK_COST } from '@augmentia/shared/data/engravings';
 import { COSMETICS, getJobMasteryMilestones } from '@augmentia/shared/data/cosmetics';
 import {
@@ -209,7 +211,7 @@ export class LobbyView {
             ${p.progression.unlockedArts.map((artId) => {
               const art = ARCANE_ARTS[artId];
               const on = p.loadout.defaultArtId === artId;
-              return `<button class="lb-art-btn ${on ? 'active' : ''}" data-select-art="${artId}">${art.name} (${art.cooldownSec}s)</button>`;
+              return `<button class="lb-art-btn ${on ? 'active' : ''}" data-select-art="${artId}" ${tipAttrs(artTip(artId))}>${art.name} (${art.cooldownSec}s)</button>`;
             }).join('')}
           </div>
         </div>

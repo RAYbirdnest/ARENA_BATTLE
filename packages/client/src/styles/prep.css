@@ -277,3 +277,52 @@
   border-radius: 10px;
   white-space: nowrap;
 }
+
+/* ---------------------------------------------------------------- 무구 진열대 */
+.shop {
+  width: min(760px, 100%);
+  margin-top: 10px;
+}
+.shop-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+.shop-head span {
+  color: #9aa4c4;
+  font-size: 12px;
+}
+.shop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+.shop-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 216, 107, 0.35);
+}
+.shop-card .card-desc {
+  flex: 1;
+  font-size: 12px;
+  color: #c9cfe0;
+}
+.shop-card .prep-btn {
+  align-self: stretch;
+  padding: 6px 8px;
+}
+.shop-empty {
+  color: #9aa4c4;
+  font-size: 13px;
+  padding: 8px 0;
+}
+@media (max-width: 600px) {
+  .shop-grid { grid-template-columns: 1fr; }
+  .shop-card .card-desc { font-size: 11px; }
+}

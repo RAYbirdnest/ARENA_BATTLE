@@ -2,9 +2,9 @@ export const SIM = {
   TICK_RATE: 20,
   FIXED_DT: 1 / 20,          // 0.05s
   RTDB_SEND_HZ: 12,          // Phase 1 Firebase 경량 전송 주기
-  ARENA_RADIUS_PX: 360,
+  ARENA_RADIUS_PX: 470,      // 360 → 470: 피하고 거리를 잴 공간을 넓힘 (지형 배치는 arenas.ts가 비례 확대)
   UNIT_RADIUS_PX: 13,
-  SPAWN_OFFSET_X: 220,
+  SPAWN_OFFSET_X: 285,
 } as const;
 
 export const MATCH_RULES = {
@@ -23,6 +23,10 @@ export const MATCH_RULES = {
   SCROLL_DISCOUNT_GOLD: 350, // 서기관의 축복(eng_e06)
   SCROLL_PITY_THRESHOLD: 5,
   MAX_ARMORY_SLOTS: 2,
+  /** 정비 상점 [초안]: 모루 = 무구 3개 중 1개 선택, 진열대 = 라운드마다 바뀌는 무구 3개를 바로 구매 */
+  ANVIL_COST_GOLD: 600,
+  ARMORY_SHOP_COST_GOLD: 800,
+  ARMORY_SHOP_SIZE: 3,
   MAX_MYTHIC_RELIC_SLOTS: 1,
   // 라운드 패배 시 생명의 불꽃 감소 (R1~2 / R3~4 / R5~6 / R7+)
   LIFE_LOSS_BY_ROUND: [15, 15, 20, 20, 25, 25, 30] as const,
