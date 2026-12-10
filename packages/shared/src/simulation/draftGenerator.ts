@@ -8,7 +8,8 @@ import type { DraftKind, DraftOffer, DraftOption } from './matchDirector';
 
 // =============================================================================
 // 드래프트(3지선다) 생성 (가이드 3장 A)
-//   라운드 일정: R1 · R3 · R5 · R7+ 각인 / R2 · R4 무구 상자 / R6 신화 성물함 / 정비 중 언제든 스크롤
+//   라운드 일정: R1 · R3 · R6 · R7+ 각인 / R2 · R4 무구 상자 / R5 신화 성물함 / 정비 중 언제든 스크롤
+//   (신화 성물은 가이드의 R6에서 R5로 당김 — R6까지 남는 인원이 적어 콘텐츠를 못 보는 사람이 많았음)
 //   각인: 방 전체 같은 등급, 10% 확률로 신화 각인 공명(전원 신화)
 //         태그 매칭: 3장 중 2장 이상은 직업 태그와 맞는 각인(COMMON 포함)
 //   스크롤: 등급 뽑기(성광 5회 천장 · 서기관 보정) 후 그 등급 3장
@@ -19,17 +20,17 @@ export const DRAFT_OPTION_COUNT = 3;
 /** 라운드에 받는 드래프트 종류 (없으면 null) */
 export function draftKindForRound(round: number): Exclude<DraftKind, 'SCROLL'> | null {
   if (round === 2 || round === 4) return 'ARMORY';
-  if (round === 6) return 'MYTHIC_RELIC';
-  if (round === 1 || round === 3 || round === 5 || round >= 7) return 'ENGRAVING';
+  if (round === 5) return 'MYTHIC_RELIC';
+  if (round === 1 || round === 3 || round >= 6) return 'ENGRAVING';
   return null;
 }
 
-/** 라운드 기본 각인 등급 [초안]: R1 희귀 · R3 영웅 · R5 신화 · R7+ 가중 랜덤 */
+/** 라운드 기본 각인 등급 [초안]: R1 희귀 · R3 영웅 · R6 신화 · R7+ 가중 랜덤 */
 export function rollEngravingTier(rng: RngState, round: number): { tier: EngravingTier; resonance: boolean } {
   if (chance(rng, MATCH_RULES.MYTHIC_RESONANCE_CHANCE)) return { tier: 'MYTHIC', resonance: true };
   if (round <= 1) return { tier: 'RARE', resonance: false };
   if (round <= 3) return { tier: 'EPIC', resonance: false };
-  if (round <= 5) return { tier: 'MYTHIC', resonance: false };
+  if (round <= 6) return { tier: 'MYTHIC', resonance: false };
   const r = nextFloat(rng);
   return { tier: r < 0.3 ? 'RARE' : r < 0.75 ? 'EPIC' : 'MYTHIC', resonance: false };
 }
@@ -47,7 +48,7 @@ export interface EngravingDraftInput {
 
 function engravingAvailable(e: EngravingDef, input: EngravingDraftInput): boolean {
   if (input.owned.includes(e.id)) return false;
-  if (e.requiredRebirthJob && e.requiredRebirthJob !== input.jobId) return false;
+  if (e.requiredJob && e.requiredJob !== input.jobId) return false;
   return e.unlockedByDefault || input.unlockedEngravings.includes(e.id);
 }
 

@@ -80,10 +80,11 @@ describe('직업 데이터', () => {
 describe('각인 데이터', () => {
   const all = Object.entries(ENGRAVINGS);
 
-  it('희귀 · 영웅 · 신화 각 10종', () => {
-    for (const tier of ['RARE', 'EPIC', 'MYTHIC'] as const) {
-      expect(all.filter(([, e]) => e.tier === tier)).toHaveLength(10);
-    }
+  it('희귀 10 · 영웅 10 · 신화 13 (공용 7 + 직업 전용 6)', () => {
+    expect(all.filter(([, e]) => e.tier === 'RARE')).toHaveLength(10);
+    expect(all.filter(([, e]) => e.tier === 'EPIC')).toHaveLength(10);
+    expect(all.filter(([, e]) => e.tier === 'MYTHIC')).toHaveLength(13);
+    expect(all.filter(([, e]) => e.requiredJob)).toHaveLength(6);
   });
 
   it('키 = id, ID 접두사가 등급과 맞는다 (보안 규칙이 이 규칙으로 해금 가격을 판정함)', () => {
@@ -97,12 +98,15 @@ describe('각인 데이터', () => {
     for (const [, e] of all) for (const tag of e.tags) expect(SKILL_TAGS).toContain(tag);
   });
 
-  it('환생 전용 각인은 신화 등급이고 환생 직업을 가리킨다', () => {
+  it('직업 전용 각인은 신화 등급 · 기본 해금 아님, 6직업에 하나씩', () => {
+    const jobs = new Set<string>();
     for (const [, e] of all) {
-      if (!e.requiredRebirthJob) continue;
+      if (!e.requiredJob) continue;
       expect(e.tier).toBe('MYTHIC');
-      expect(isRebirthJob(e.requiredRebirthJob)).toBe(true);
+      expect(e.unlockedByDefault).toBe(false);
+      jobs.add(e.requiredJob);
     }
+    expect(jobs.size).toBe(JOB_IDS.length);
   });
 
   it('태그 매칭 가능: 모든 직업이 등급마다 기본 해금 각인 중 태그 일치(또는 COMMON) 2장 이상을 받을 수 있다', () => {
@@ -143,7 +147,7 @@ describe('외형 · 숙련도 마일스톤', () => {
     for (const id of JOB_IDS) {
       for (const ms of getJobMasteryMilestones(id)) {
         if (!ms.unlockMythicEngravingId) continue;
-        expect(ENGRAVINGS[ms.unlockMythicEngravingId]?.requiredRebirthJob).toBe(id);
+        expect(ENGRAVINGS[ms.unlockMythicEngravingId]?.requiredJob).toBe(id);
       }
     }
   });

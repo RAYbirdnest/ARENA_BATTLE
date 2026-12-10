@@ -86,11 +86,18 @@ service cloud.firestore {
 
     // [TODO] 기본 무기/몸통 ID(DEFAULT_JOB_LOADOUT) 목록이 확정되면 weapon/body를 화이트리스트로 좁힌다.
     function validCosmetics(c, p) {
-      return c.keys().hasOnly(['body', 'weapon', 'cloak', 'aura'])
+      return c.keys().hasOnly(['body', 'weapon', 'cloak', 'aura', 'title', 'emblem'])
         && c.body is string && c.body.size() <= 40
         && c.weapon is string && c.weapon.size() <= 40
         && (c.cloak == null || c.cloak in p.ownedCosmetics)
-        && (c.aura == 'none' || ('aura_' + c.aura) in p.ownedCosmetics);
+        && (c.aura == 'none' || ('aura_' + c.aura) in p.ownedCosmetics)
+        && (!('title' in c) || c.title == null || c.title in p.ownedCosmetics)
+        && (!('emblem' in c) || c.emblem == null || c.emblem in p.ownedCosmetics);
+    }
+
+    // 직업 전용 신화 각인: 숙련 Lv.5 마일스톤으로만 해금 (구매 불가) — shared engravings.ts의 requiredJob과 같아야 한다
+    function JOB_MYTHIC_ENGRAVINGS() {
+      return ['eng_m08', 'eng_m09', 'eng_m10', 'eng_m11', 'eng_m12', 'eng_m13'];
     }
 
     // loadOrCreateProfile(): 기본값 그대로만 생성 가능
@@ -240,8 +247,8 @@ service cloud.firestore {
         && stoneDelta >= 0 && stoneDelta <= MAX_MILESTONE_STONES()
         && changedIn('progression').hasOnly(['ownedCosmetics', 'unlockedEngravings', 'jobMastery'])
         && (nc == oc || appendedOne(oc, nc))
-        // 마일스톤으로 받는 각인은 환생 직업 전용 신화(eng_m08~m10)뿐
-        && (ne == oe || (appendedOne(oe, ne) && lastOf(ne).matches('^eng_m[0-9]+$')))
+        // 마일스톤으로 받는 각인은 직업 전용 신화(eng_m08~m13)뿐
+        && (ne == oe || (appendedOne(oe, ne) && lastOf(ne) in JOB_MYTHIC_ENGRAVINGS()))
         && changedMastery().size() == 1
         && milestoneStep('vanguard') && milestoneStep('arcanist') && milestoneStep('ranger')
         && milestoneStep('berserker') && milestoneStep('necromancer') && milestoneStep('shadowblade');
@@ -267,7 +274,7 @@ service cloud.firestore {
         && appendedOne(o.progression.unlockedEngravings, n.progression.unlockedEngravings)
         && ((id.matches('^eng_r[0-9]+$') && cost == 350)
             || (id.matches('^eng_e[0-9]+$') && cost == 500)
-            || (id.matches('^eng_m[0-9]+$') && cost == 700));
+            || (id.matches('^eng_m[0-9]+$') && !(id in JOB_MYTHIC_ENGRAVINGS()) && cost == 700));
     }
 
     function isSoulStoneUnlock() {

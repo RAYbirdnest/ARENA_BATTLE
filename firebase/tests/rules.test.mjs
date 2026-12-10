@@ -259,6 +259,13 @@ await test('[거부] 신화 각인(eng_m01)을 350에 해금', async () => {
   n.progression.unlockedEngravings.push('eng_m01');
   await assertFails(userDoc(U).set(n));
 });
+await test('[거부] 직업 전용 신화 각인(eng_m11)을 700에 구매', async () => {
+  const p = await seed(oldProfile((x) => { x.economy.soulStones = 1000; }));
+  const n = clone(p);
+  n.economy.soulStones -= 700;
+  n.progression.unlockedEngravings.push('eng_m11');
+  await assertFails(userDoc(U).set(n));
+});
 await test('[허용] 고유 비술 450에 해금', async () => {
   const p = await seed(oldProfile((x) => { x.economy.soulStones = 1000; }));
   const n = clone(p);

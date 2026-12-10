@@ -32,7 +32,8 @@ export interface EngravingDef {
   tags: readonly SkillTag[];
   hooks: readonly AugmentHookName[];
   unlockedByDefault: boolean;
-  requiredRebirthJob?: JobId; // 광전사·강령술사·암살자 숙련 Lv.5 전용
+  /** 직업 전용 신화 각인: 그 직업 숙련 Lv.5 보상으로만 해금 (성소 구매 불가) */
+  requiredJob?: JobId;
   params: Record<string, number | string | boolean>;
 }
 
@@ -149,10 +150,10 @@ export const ENGRAVINGS: Record<string, EngravingDef> = {
     params: { delaySec: 0.8, baseDmg: 65, adRatio: 0.70, radiusPx: 85 },
   },
   eng_e09: {
-    id: 'eng_e09', tier: 'EPIC', name: '도탄 사격',
-    desc: '투사체 스킬이 적/석주 충돌 시 1회 튕겨 인근 적 유도(75% 피해)',
+    id: 'eng_e09', tier: 'EPIC', name: '부메랑 궤적',
+    desc: '투사체 스킬이 끝까지 날아가거나 무언가에 맞으면 시전자에게 되돌아오며 경로의 적에게 75% 피해(1회)',
     tags: ['PROJECTILE', 'RANGED'], hooks: ['onSkillCast'], unlockedByDefault: false,
-    params: { bounceCount: 1, bounceDmgMult: 0.75 },
+    params: { returnDmgMult: 0.75 },
   },
   eng_e10: {
     id: 'eng_e10', tier: 'EPIC', name: '피의 서약',
@@ -182,9 +183,9 @@ export const ENGRAVINGS: Record<string, EngravingDef> = {
   },
   eng_m04: {
     id: 'eng_m04', tier: 'MYTHIC', name: '거인화',
-    desc: '크기 +30%, 최대 HP +42%, 조화의 힘 +20%, 강인함 +25%, 이속 -8%',
+    desc: '크기 +30%, 최대 HP +22%, 조화의 힘 +8%, 강인함 +25%, 이속 -10%',
     tags: ['MELEE', 'DEFENSE'], hooks: ['passive'], unlockedByDefault: true,
-    params: { pctHp: 0.42, pctAdaptive: 0.20, tenacity: 0.25, pctMoveSpd: -0.08, scalePct: 0.30 },
+    params: { pctHp: 0.22, pctAdaptive: 0.08, tenacity: 0.25, pctMoveSpd: -0.10, scalePct: 0.30 },
   },
   eng_m05: {
     id: 'eng_m05', tier: 'MYTHIC', name: '공간 도약광',
@@ -194,35 +195,58 @@ export const ENGRAVINGS: Record<string, EngravingDef> = {
   },
   eng_m06: {
     id: 'eng_m06', tier: 'MYTHIC', name: '궤도 성광구',
-    desc: '주위 회전 구체 3개 생성(접촉 35 + 0.30 조화 + 적 투사체 1발 상쇄)',
+    desc: '주위 회전 구체 3개 생성(접촉 22 + 0.20 조화 + 적 투사체 1발 상쇄, 재생성 5초)',
     tags: ['COMMON', 'MELEE'], hooks: ['onTick'], unlockedByDefault: false,
-    params: { orbCount: 3, orbitRadiusPx: 62, baseDmg: 35, adaptiveRatio: 0.30, respawnSec: 4.0 },
+    params: { orbCount: 3, orbitRadiusPx: 62, baseDmg: 22, adaptiveRatio: 0.20, respawnSec: 5.0 },
   },
   eng_m07: {
     id: 'eng_m07', tier: 'MYTHIC', name: '마력 방패 전환',
-    desc: '최대 HP 1 고정, 기존 최대 HP 145% 영구 보호막(비피격 4초 후 초당 18% 재생)',
+    desc: '최대 HP 1 고정, 기존 최대 HP 125% 영구 보호막(비피격 4초 후 초당 12% 재생)',
     tags: ['DEFENSE', 'RANGED'], hooks: ['passive', 'onTick'], unlockedByDefault: false,
-    params: { shieldRatioOfBaseHp: 1.45, regenDelaySec: 4.0, regenPctPerSec: 0.18 },
+    params: { shieldRatioOfBaseHp: 1.25, regenDelaySec: 4.0, regenPctPerSec: 0.12 },
   },
   eng_m08: {
     id: 'eng_m08', tier: 'MYTHIC', name: '광란의 피바람',
-    desc: '[광전사] 잃은 HP 10%당 피해 +6%/받피감 4%, 치명타 시 출혈 파동(0.55 AD)',
+    desc: '[광전사] 잃은 HP 10%당 피해 +3%/받피감 2.5%, 치명타 시 출혈 파동(0.40 AD)',
     tags: ['MELEE', 'VAMP'], hooks: ['onCrit', 'onTakeDamage'], unlockedByDefault: false,
-    requiredRebirthJob: 'berserker',
-    params: { dmgPer10Missing: 0.06, drPer10Missing: 0.04, bleedAdRatio: 0.55, icdSec: 1.0 },
+    requiredJob: 'berserker',
+    params: { dmgPer10Missing: 0.03, drPer10Missing: 0.025, bleedAdRatio: 0.40, icdSec: 1.0 },
   },
   eng_m09: {
     id: 'eng_m09', tier: 'MYTHIC', name: '망령 군단장',
     desc: '[강령술사] 해골 상한 5기, 소환수 치명/흡혈 100% 계승 + 사망 시 폭발(40 + 0.45 AP)',
     tags: ['SUMMON', 'ZONE'], hooks: ['passive'], unlockedByDefault: false,
-    requiredRebirthJob: 'necromancer',
+    requiredJob: 'necromancer',
     params: { maxSkeletons: 5, inheritCritVamp: true, deathBlastBase: 40, deathBlastAp: 0.45 },
   },
   eng_m10: {
     id: 'eng_m10', tier: 'MYTHIC', name: '유령 보행',
     desc: '[암살자] 대쉬 시 1.2초 완전 은신 + 벽 통과, 첫 타격 침묵 1.0초 + (60 + 0.6 AD)',
     tags: ['MOVE', 'STEALTH'], hooks: ['onDash', 'onAutoHit'], unlockedByDefault: false,
-    requiredRebirthJob: 'shadowblade',
+    requiredJob: 'shadowblade',
     params: { stealthSec: 1.2, passesWalls: true, silenceSec: 1.0, bonusBase: 60, bonusAd: 0.60 },
+  },
+
+  // ── 기본 직업 전용 신화 각인 (숙련 Lv.5 보상, 환생 직업 전용 각인과 짝) ──
+  eng_m11: {
+    id: 'eng_m11', tier: 'MYTHIC', name: '철벽 돌진',
+    desc: '[전사] 방패 돌격 적중 시 2초간 받는 피해 25% 감소',
+    tags: ['MELEE', 'DEFENSE'], hooks: ['onSkillHit'], unlockedByDefault: false,
+    requiredJob: 'vanguard',
+    params: { durationSec: 2, damageReductionPct: 0.25 },
+  },
+  eng_m12: {
+    id: 'eng_m12', tier: 'MYTHIC', name: '원소 공명',
+    desc: '[마법사] 스킬을 3번 맞힐 때마다 Q · E 중 쿨타임이 더 긴 스킬을 즉시 초기화(쿨 8초)',
+    tags: ['ZONE', 'CONTROL'], hooks: ['onSkillHit'], unlockedByDefault: false,
+    requiredJob: 'arcanist',
+    params: { hitsToReset: 3, icdSec: 8 },
+  },
+  eng_m13: {
+    id: 'eng_m13', tier: 'MYTHIC', name: '매의 눈',
+    desc: '[궁수] 집중 사격 최대 중첩일 때 평타 피해 +25%',
+    tags: ['RANGED', 'MULTIHIT'], hooks: ['passive'], unlockedByDefault: false,
+    requiredJob: 'ranger',
+    params: { fullStackAutoDmgPct: 0.25 },
   },
 };

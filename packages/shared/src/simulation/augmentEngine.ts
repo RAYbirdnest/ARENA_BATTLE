@@ -174,6 +174,16 @@ export function createAugmentListener(): HookListener {
             applies: [{ kind: 'ROOT', durationSec: n('eng_e04', 'rootSec') }], isAoe: false, fromX: s.x, fromY: s.y });
         }
       }
+      // 원소 공명(마법사 전용): 스킬 3회 적중마다 쿨이 더 긴 Q/E 초기화
+      if (hasAug(s, 'eng_m12')) {
+        const hits = (s.counters.m12Hits ?? 0) + 1;
+        s.counters.m12Hits = hits;
+        if (hits >= n('eng_m12', 'hitsToReset', 3) && icdReady(ctx, s, 'm12', n('eng_m12', 'icdSec', 8))) {
+          s.counters.m12Hits = 0;
+          const key = s.cooldowns.Q >= s.cooldowns.E ? 'Q' : 'E';
+          s.cooldowns[key] = 0;
+        }
+      }
       // 서리 결정 반지
       if (hasAug(s, 'arm_07') && icdReady(ctx, s, 'arm07', n('arm_07', 'icdSec', 2))) {
         applySpecs(ctx, s.slotId, t, [{ kind: 'SLOW', durationSec: n('arm_07', 'slowSec'), magnitude: n('arm_07', 'slowPct') }], s.x, s.y);
@@ -262,6 +272,10 @@ export function createAugmentListener(): HookListener {
       if (hasAug(s, 'arm_05') && t.hp <= t.stats.maxHp * n('arm_05', 'executeHpPct')) m *= 1 + n('arm_05', 'bonusDmgPct');
       // 광란의 피바람: 잃은 HP 10%당 피해 증가
       if (hasAug(s, 'eng_m08')) m *= 1 + Math.floor((1 - s.hp / s.stats.maxHp) * 10) * n('eng_m08', 'dmgPer10Missing');
+      // 매의 눈(궁수 전용): 집중 사격 최대 중첩일 때 평타 강화
+      if (info.kind === 'AUTO' && hasAug(s, 'eng_m13') && (s.counters.focusStacks ?? 0) >= 5 && (s.counters.focusUntil ?? 0) > nowSec(ctx)) {
+        m *= 1 + n('eng_m13', 'fullStackAutoDmgPct');
+      }
       void ctx;
       return m;
     },
@@ -270,7 +284,7 @@ export function createAugmentListener(): HookListener {
       let m = 1;
       if (hasAug(t, 'eng_m08')) m *= 1 - Math.floor((1 - t.hp / t.stats.maxHp) * 10) * n('eng_m08', 'drPer10Missing');
       if (hasAug(t, 'myth_04') && info.sourceId !== 'myth_04_defer') m *= 1 - n('myth_04', 'deferPct');
-      void ctx;
+      if (hasAug(t, 'eng_m11') && (t.counters.m11Until ?? 0) > nowSec(ctx)) m *= 1 - n('eng_m11', 'damageReductionPct');
       return Math.max(0.1, m);
     },
 
@@ -323,7 +337,9 @@ export function createAugmentListener(): HookListener {
       afterHit(ctx, s, t, 'AUTO');
     },
 
-    onSkillHit(ctx, s, t) {
+    onSkillHit(ctx, s, t, _dealt, skillId) {
+      // 철벽 돌진(전사 전용): 방패 돌격 적중 후 받는 피해 감소
+      if (skillId === 'vanguard_q' && hasAug(s, 'eng_m11')) s.counters.m11Until = nowSec(ctx) + n('eng_m11', 'durationSec', 2);
       afterHit(ctx, s, t, 'SKILL');
     },
 
@@ -447,14 +463,15 @@ export function handleAugmentTimer(ctx: SimContext, t: RingTimer): boolean {
   return true;
 }
 
-/** 도탄 사격: 스킬 투사체가 석주에 막히면 적 방향으로 1회 튕김 */
+/** 부메랑 궤적: 스킬 투사체가 끝나면 시전자에게 되돌아오며 경로의 적에게 다시 피해 (1회) */
 export function onAugmentProjectileEnd(ctx: SimContext, p: RingProjectile): void {
-  if (p.kind !== 'SKILL' || p.hitSlots.length > 0 || p.remainingRangePx <= 0 || p.sourceId.endsWith(':bounce')) return;
+  if (p.kind !== 'SKILL' || p.sourceId.endsWith(':return')) return;
   const owner = ctx.state.units[p.ownerSlot];
   if (!owner?.alive || !hasAug(owner, 'eng_e09')) return;
-  const opp = opponentOf(ctx, owner.slotId);
-  if (!opp?.alive) return;
-  const dir = Math.atan2(opp.y - p.y, opp.x - p.x);
-  spawnSkillProjectile(ctx, owner, `${p.sourceId}:bounce`, p.x - Math.cos(dir) * 13, p.y - Math.sin(dir) * 13, dir, p.speedPx, p.radiusPx, 320,
-    p.damage * n('eng_e09', 'bounceDmgMult', 0.75), p.damageType, false, p.applies);
+  const back = Math.atan2(owner.y - p.y, owner.x - p.x);
+  const range = dist(p.x, p.y, owner.x, owner.y);
+  if (range < 40) return;
+  // 이미 맞은 적은 되돌아올 때 한 번 더 맞을 수 있게 hitSlots를 비운 새 투사체 (관통)
+  spawnSkillProjectile(ctx, owner, `${p.sourceId}:return`, p.x - Math.cos(back) * 13, p.y - Math.sin(back) * 13, back,
+    p.speedPx, p.radiusPx, range, p.damage * n('eng_e09', 'returnDmgMult', 0.75), p.damageType, true, []);
 }

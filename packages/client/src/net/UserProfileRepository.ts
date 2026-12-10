@@ -35,6 +35,10 @@ export interface CosmeticPartsLoadout {
   weapon: string;
   cloak: string | null;
   aura: 'none' | 'silver' | 'gold' | 'prismatic';
+  /** 숙련 Lv.4 칭호 (cosmetics.ts의 title_*), 없으면 표시 안 함 */
+  title?: string | null;
+  /** 숙련 Lv.10 문장 (cosmetics.ts의 emblem_*) */
+  emblem?: string | null;
 }
 
 export interface UserProfileDoc {
@@ -451,7 +455,7 @@ export class UserProfileRepository {
       }
 
       const eng = ENGRAVINGS[target.id];
-      if (!eng || eng.unlockedByDefault || eng.requiredRebirthJob) {
+      if (!eng || eng.unlockedByDefault || eng.requiredJob) {
         throw new Error('INVALID_UNLOCK');
       }
       if (data.progression.unlockedEngravings.includes(target.id)) {

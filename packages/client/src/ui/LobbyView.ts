@@ -389,7 +389,7 @@ export class LobbyView {
   private renderSanctuaryTab(p: UserProfileDoc): string {
     const lockedArts = Object.values(ARCANE_ARTS).filter((a) => !a.unlockedByDefault);
     const unlockableEngravings = Object.values(ENGRAVINGS).filter(
-      (e) => !e.unlockedByDefault && !e.requiredRebirthJob
+      (e) => !e.unlockedByDefault && !e.requiredJob
     );
 
     return `
