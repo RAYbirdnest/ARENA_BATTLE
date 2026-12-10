@@ -4,7 +4,7 @@ import { JOBS, SKILL_TAG_LABELS } from '../data/jobs';
 import { getRelicsByKind, RelicKind } from '../data/relics';
 import { getScrollsByTier, rollScrollTier, SCROLL_TIER_LABELS, ScrollTier } from '../data/scrolls';
 import { chance, nextFloat, RngState, shuffled } from '../domain/rng';
-import { DraftKind, DraftOffer, DraftOption } from './matchDirector';
+import type { DraftKind, DraftOffer, DraftOption } from './matchDirector';
 
 // =============================================================================
 // 드래프트(3지선다) 생성 (가이드 3장 A)

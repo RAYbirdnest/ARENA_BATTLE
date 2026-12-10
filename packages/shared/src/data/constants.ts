@@ -21,6 +21,18 @@ export const MATCH_RULES = {
   SCROLL_PITY_THRESHOLD: 5,
   MAX_ARMORY_SLOTS: 2,
   MAX_MYTHIC_RELIC_SLOTS: 1,
+  // 라운드 패배 시 생명의 불꽃 감소 (R1~2 / R3~4 / R5~6 / R7+)
+  LIFE_LOSS_BY_ROUND: [15, 15, 20, 20, 25, 25, 30] as const,
+  LOSE_STREAK_BONUS_FROM: 2,
+  // [초안] 골드 · 페이즈 시간
+  ROUND_INCOME_GOLD: 300,
+  ROUND_WIN_GOLD: 100,
+  PREP_MS_FIRST: 30000,
+  PREP_MS: 25000,
+  COMBAT_MAX_MS: 52000,
+  RESULT_MS: 4000,
+  /** 영혼 잔상이 링 시뮬레이션에서 쓰는 슬롯 번호 */
+  ECHO_SLOT: 99,
 } as const;
 
 export const COMBAT_RULES = {
