@@ -39,6 +39,8 @@ export const QUEST_RULES = {
   DAY_OFFSET_MS: 9 * 3_600_000,
   /** 과제 1개 보상 상한 (Firestore 규칙과 같아야 한다) */
   MAX_QUEST_STONES: 250,
+  /** 한 판에 한 과제가 오를 수 있는 최대치 (규칙: +10 이하) */
+  MAX_STEP_PER_MATCH: 10,
 } as const;
 
 export const QUESTS: readonly QuestDef[] = [
@@ -136,7 +138,7 @@ export function questIncrement(metric: QuestMetric, m: QuestMatchSummary): numbe
     case 'TOP4': return m.rank <= 4 ? 1 : 0;
     case 'TOP3': return m.rank <= 3 ? 1 : 0;
     case 'WIN': return m.rank === 1 ? 1 : 0;
-    case 'ROUND_WINS': return Math.max(0, m.roundWins);
+    case 'ROUND_WINS': return Math.min(QUEST_RULES.MAX_STEP_PER_MATCH, Math.max(0, m.roundWins));
     case 'PLAY_MELEE': return melee ? 1 : 0;
     case 'PLAY_RANGED': return melee ? 0 : 1;
     case 'PLAY_REBIRTH': return isRebirthJob(m.jobId) ? 1 : 0;

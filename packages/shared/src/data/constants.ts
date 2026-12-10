@@ -14,6 +14,9 @@ export const MATCH_RULES = {
   FAST_FORWARD_MS: 2000,
   MYTHIC_RESONANCE_CHANCE: 0.10,
   MAX_FATE_STONES: 3,
+  /** 운명석 충전(광고 보상) 간격 30분 · 하루 최대 3회 (한국 시간 자정 기준, Firestore 규칙과 같아야 한다) */
+  FATE_CHARGE_COOLDOWN_MS: 1_800_000,
+  MAX_FATE_CHARGES_PER_DAY: 3,
   BASE_FATE_DICE: 2,
   LOSE_STREAK_BONUS_GOLD: 250,
   SCROLL_COST_GOLD: 500,

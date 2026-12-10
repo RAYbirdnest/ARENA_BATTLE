@@ -35,6 +35,17 @@ const JOBS = ['vanguard', 'arcanist', 'ranger', 'berserker', 'necromancer', 'sha
 const MIN = 60 * 1000;
 
 const freshMastery = () => ({ level: 1, exp: 0, totalExp: 0, matches: 0, wins: 0, claimedMilestones: [] });
+// 한국 시간 기준 날짜 번호 · 월요일 시작 주 번호 (shared quests.ts와 같은 계산)
+const today = () => Math.floor((Date.now() + 9 * 3600 * 1000) / 86400000);
+const weekOf = (day) => Math.floor((day + 3) / 7);
+const q = (id, progress = 0, claimed = false) => ({ id, progress, claimed });
+function freshQuests(day = today()) {
+  return {
+    day, week: weekOf(day),
+    daily: [q('qd_play_3'), q('qd_top4_2'), q('qd_rounds_8')],
+    weekly: [q('qw_play_15'), q('qw_rounds_40'), q('qw_win_2')],
+  };
+}
 
 // UserProfileRepository.loadOrCreateProfile()의 기본 프로필과 같은 모양
 function freshProfile(uid, now = Date.now()) {
@@ -231,16 +242,186 @@ await test('[허용] 운명석 +1 충전', async () => {
   const n = clone(p);
   n.economy.fateStones = 1;
   n.economy.lastAdRewardAt = Date.now();
+  n.economy.adRewardDay = today();
+  n.economy.adRewardsToday = 1;
   await assertSucceeds(userDoc(U).set(n));
 });
 await test('[거부] 1분 만에 또 충전 (쿨타임)', async () => {
   const p = await seed(oldProfile((x) => {
     x.economy.fateStones = 1;
     x.economy.lastAdRewardAt = Date.now() - 1 * MIN;
+    x.economy.adRewardDay = today();
+    x.economy.adRewardsToday = 1;
   }));
   const n = clone(p);
   n.economy.fateStones = 2;
   n.economy.lastAdRewardAt = Date.now();
+  n.economy.adRewardsToday = 2;
+  await assertFails(userDoc(U).set(n));
+});
+await test('[허용] 같은 날 세 번째 충전', async () => {
+  const p = await seed(oldProfile((x) => {
+    x.economy.fateStones = 0;
+    x.economy.lastAdRewardAt = Date.now() - 40 * MIN;
+    x.economy.adRewardDay = today();
+    x.economy.adRewardsToday = 2;
+  }));
+  const n = clone(p);
+  n.economy.fateStones = 1;
+  n.economy.lastAdRewardAt = Date.now();
+  n.economy.adRewardsToday = 3;
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 같은 날 네 번째 충전 (하루 3회)', async () => {
+  const p = await seed(oldProfile((x) => {
+    x.economy.fateStones = 0;
+    x.economy.lastAdRewardAt = Date.now() - 40 * MIN;
+    x.economy.adRewardDay = today();
+    x.economy.adRewardsToday = 3;
+  }));
+  const n = clone(p);
+  n.economy.fateStones = 1;
+  n.economy.lastAdRewardAt = Date.now();
+  n.economy.adRewardsToday = 4;
+  await assertFails(userDoc(U).set(n));
+});
+await test('[거부] 횟수를 0으로 되돌려 충전', async () => {
+  const p = await seed(oldProfile((x) => {
+    x.economy.lastAdRewardAt = Date.now() - 40 * MIN;
+    x.economy.adRewardDay = today();
+    x.economy.adRewardsToday = 3;
+  }));
+  const n = clone(p);
+  n.economy.fateStones = 1;
+  n.economy.lastAdRewardAt = Date.now();
+  n.economy.adRewardsToday = 1;
+  await assertFails(userDoc(U).set(n));
+});
+
+// --- 외형 상점
+await test('[허용] 희귀 외형(shop_r_) 600에 구매', async () => {
+  const p = await seed(oldProfile((x) => { x.economy.soulStones = 1000; }));
+  const n = clone(p);
+  n.economy.soulStones -= 600;
+  n.progression.ownedCosmetics.push('shop_r_cloak_ember');
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 에픽 외형(shop_e_)을 600에 구매', async () => {
+  const p = await seed(oldProfile((x) => { x.economy.soulStones = 1500; }));
+  const n = clone(p);
+  n.economy.soulStones -= 600;
+  n.progression.ownedCosmetics.push('shop_e_cloak_aurora');
+  await assertFails(userDoc(U).set(n));
+});
+await test('[거부] 시즌 칭호를 상점 가격으로 구매', async () => {
+  const p = await seed(oldProfile((x) => { x.economy.soulStones = 1000; }));
+  const n = clone(p);
+  n.economy.soulStones -= 300;
+  n.progression.ownedCosmetics.push('title_season_master');
+  await assertFails(userDoc(U).set(n));
+});
+
+// --- 업적
+await test('[허용] 업적 보상: 매치 1판 (+50)', async () => {
+  const p = await seed(oldProfile((x) => { x.stats.matchesPlayed = 1; }));
+  const n = clone(p);
+  n.economy.soulStones += 50;
+  n.progression.achievements.ach_play_1 = Date.now();
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[허용] 업적 보상 + 칭호: 매치 200판', async () => {
+  const p = await seed(oldProfile((x) => { x.stats.matchesPlayed = 200; }));
+  const n = clone(p);
+  n.economy.soulStones += 300;
+  n.progression.achievements.ach_play_200 = Date.now();
+  n.progression.ownedCosmetics.push('title_ach_veteran');
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 조건 미달 업적 (1위 0회로 ach_win_1)', async () => {
+  const p = await seed(oldProfile());
+  const n = clone(p);
+  n.economy.soulStones += 100;
+  n.progression.achievements.ach_win_1 = Date.now();
+  await assertFails(userDoc(U).set(n));
+});
+await test('[거부] 업적 보상 부풀리기 (ach_play_1에 +300)', async () => {
+  const p = await seed(oldProfile((x) => { x.stats.matchesPlayed = 1; }));
+  const n = clone(p);
+  n.economy.soulStones += 300;
+  n.progression.achievements.ach_play_1 = Date.now();
+  await assertFails(userDoc(U).set(n));
+});
+await test('[거부] 업적 두 개 한꺼번에', async () => {
+  const p = await seed(oldProfile((x) => { x.stats.matchesPlayed = 10; }));
+  const n = clone(p);
+  n.economy.soulStones += 150;
+  n.progression.achievements.ach_play_1 = Date.now();
+  n.progression.achievements.ach_play_10 = Date.now();
+  await assertFails(userDoc(U).set(n));
+});
+
+// --- 일일 · 주간 과제
+await test('[허용] 과제 처음 받기', async () => {
+  const p = await seed(oldProfile());
+  const n = clone(p);
+  n.quests = freshQuests();
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 진행도를 채운 채로 과제 받기', async () => {
+  const p = await seed(oldProfile());
+  const n = clone(p);
+  n.quests = freshQuests();
+  n.quests.daily[0].progress = 3;
+  await assertFails(userDoc(U).set(n));
+});
+await test('[허용] 완료한 일일 과제 보상 (+60)', async () => {
+  const p = await seed(oldProfile((x) => { x.quests = freshQuests(); x.quests.daily[0].progress = 3; }));
+  const n = clone(p);
+  n.economy.soulStones += 60;
+  n.quests.daily[0].claimed = true;
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 미완료 과제 보상', async () => {
+  const p = await seed(oldProfile((x) => { x.quests = freshQuests(); x.quests.daily[0].progress = 2; }));
+  const n = clone(p);
+  n.economy.soulStones += 60;
+  n.quests.daily[0].claimed = true;
+  await assertFails(userDoc(U).set(n));
+});
+await test('[허용] 정산 때 과제 진행 +1', async () => {
+  const p = await seed(oldProfile((x) => { x.quests = freshQuests(); }));
+  const n = settled(p, { stones: 200, exp: 140, rank: 4 });
+  n.quests.daily[0].progress = 1;
+  n.quests.daily[1].progress = 1;
+  n.quests.weekly[0].progress = 1;
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 정산 때 과제 진행 +15', async () => {
+  const p = await seed(oldProfile((x) => { x.quests = freshQuests(); }));
+  const n = settled(p, { stones: 200, exp: 140, rank: 4 });
+  n.quests.weekly[0].progress = 15;
+  await assertFails(userDoc(U).set(n));
+});
+
+// --- 시즌
+await test('[거부] 이미 지금 시즌인데 시즌 넘김 보상', async () => {
+  const p = await seed(oldProfile((x) => { x.stats.rating = 1600; x.season = { id: 999, peakRating: 1600 }; }));
+  const n = clone(p);
+  n.season = { id: 999, peakRating: 1300 };
+  n.stats.rating = 1300;
+  n.economy.soulStones += 400;
+  await assertFails(userDoc(U).set(n));
+});
+await test('[허용] 정산 때 시즌 최고 RP 갱신', async () => {
+  const p = await seed(oldProfile((x) => { x.season = { id: 1, peakRating: 1000 }; }));
+  const n = settled(p, { stones: 200, exp: 140, rank: 1 });
+  n.season.peakRating = n.stats.rating;
+  await assertSucceeds(userDoc(U).set(n));
+});
+await test('[거부] 정산 때 시즌 최고 RP 부풀리기', async () => {
+  const p = await seed(oldProfile((x) => { x.season = { id: 1, peakRating: 1000 }; }));
+  const n = settled(p, { stones: 200, exp: 140, rank: 1 });
+  n.season.peakRating = 2500;
   await assertFails(userDoc(U).set(n));
 });
 
@@ -334,6 +515,14 @@ await test('[거부] 숙련 Lv.3에서 Lv.5 보상 수령', async () => {
   const n = clone(p);
   n.economy.soulStones += 100;
   n.progression.jobMastery.vanguard.claimedMilestones.push(5);
+  await assertFails(userDoc(U).set(n));
+});
+await test('[거부] 마일스톤에 상점 외형 끼워 넣기', async () => {
+  const p = await seedMasteryLv3();
+  const n = clone(p);
+  n.economy.soulStones += 100;
+  n.progression.jobMastery.vanguard.claimedMilestones.push(2);
+  n.progression.ownedCosmetics.push('shop_e_cloak_void');
   await assertFails(userDoc(U).set(n));
 });
 

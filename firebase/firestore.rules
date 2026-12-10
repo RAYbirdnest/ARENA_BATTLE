@@ -37,7 +37,11 @@ service cloud.firestore {
     function MAX_MILESTONE_STONES() { return 300; }      // getJobMasteryMilestones 영혼석 최댓값 (Lv.10)
     function ART_COST() { return 450; }                  // 성소 고유 비술 해금 가격 (가이드 4장)
     function MIN_MATCH_INTERVAL_MS() { return 120000; }  // 정산 최소 간격 2분 (한 판 5~7분)
-    function FATE_CHARGE_COOLDOWN_MS() { return 1800000; } // [TODO] 운명석 충전 쿨타임 30분 — 기획에 맞게 조정
+    function FATE_CHARGE_COOLDOWN_MS() { return 1800000; } // MATCH_RULES.FATE_CHARGE_COOLDOWN_MS (30분)
+    function MAX_FATE_CHARGES_PER_DAY() { return 3; }    // MATCH_RULES.MAX_FATE_CHARGES_PER_DAY
+    function DAY_OFFSET_MS() { return 32400000; }        // 한국 시간 자정 기준 (quests.ts QUEST_RULES.DAY_OFFSET_MS)
+    function SEASON_EPOCH_MS() { return 1799020800000; } // 시즌 1 시작 2027-01-04 00:00 UTC (ranking.ts RATING_RULES)
+    function SEASON_LEN_MS() { return 4838400000; }      // 시즌 길이 56일
     function CLOCK_SKEW_MS() { return 120000; }          // 클라이언트 Date.now() 오차 허용 ±2분
 
     function BASE_JOBS() { return ['vanguard', 'arcanist', 'ranger']; }
@@ -59,6 +63,12 @@ service cloud.firestore {
     // 닉네임: 한글 · 영문 · 숫자 · 밑줄, 2~16자. HTML 특수문자(< > " ' &)가 들어갈 수 없어 XSS도 1차 차단된다.
     // [TODO] 클라이언트 reserveNickname()에도 같은 정규식 검사를 넣어 두면 실패 이유를 바로 보여줄 수 있다.
     function validNickname(n) { return n is string && n.matches('^[가-힣A-Za-z0-9_]{2,16}$'); }
+
+    // 서버 시각 기준 날짜 번호 (quests.ts questDayIndex와 같은 계산) · 시즌 번호 (ranking.ts seasonIdAt)
+    function dayNow() { return math.floor((nowMs() + DAY_OFFSET_MS()) / 86400000); }
+    function seasonNow() {
+      return nowMs() < SEASON_EPOCH_MS() ? 0 : math.floor((nowMs() - SEASON_EPOCH_MS()) / SEASON_LEN_MS()) + 1;
+    }
 
     function lastOf(l) { return l[l.size() - 1]; }
     // b가 a 뒤에 새 항목 하나를 붙인 리스트인지
@@ -166,7 +176,8 @@ service cloud.firestore {
       let stoneDelta = n.economy.soulStones - o.economy.soulStones;
       let winDelta = n.stats.wins - o.stats.wins;
       let top3Delta = n.stats.top3 - o.stats.top3;
-      return changedTop().hasOnly(['lastLoginAt', 'economy', 'progression', 'stats'])
+      return changedTop().hasOnly(['lastLoginAt', 'economy', 'progression', 'stats', 'quests', 'season'])
+        && questsSettleOk() && seasonSettleOk()
         // 정산 빈도 제한: lastLoginAt은 계속 증가해야 하고 미래일 수 없다 → 2분에 1회 이상 불가
         && notFuture(n.lastLoginAt)
         && n.lastLoginAt >= o.lastLoginAt + MIN_MATCH_INTERVAL_MS()
@@ -246,7 +257,9 @@ service cloud.firestore {
         && changedIn('economy').hasOnly(['soulStones'])
         && stoneDelta >= 0 && stoneDelta <= MAX_MILESTONE_STONES()
         && changedIn('progression').hasOnly(['ownedCosmetics', 'unlockedEngravings', 'jobMastery'])
-        && (nc == oc || appendedOne(oc, nc))
+        // 마일스톤 외형은 직업 무기 · 망토 · 칭호 · 문장뿐 (상점 · 시즌 · 업적 외형을 끼워 넣지 못하게)
+        && (nc == oc || (appendedOne(oc, nc) && lastOf(nc).matches(
+              '^(wpn|cloak)_[a-z_]+$|^(title|emblem)_(vanguard|arcanist|ranger|berserker|necromancer|shadowblade)$')))
         // 마일스톤으로 받는 각인은 직업 전용 신화(eng_m08~m13)뿐
         && (ne == oe || (appendedOne(oe, ne) && lastOf(ne) in JOB_MYTHIC_ENGRAVINGS()))
         && changedMastery().size() == 1
@@ -277,23 +290,239 @@ service cloud.firestore {
             || (id.matches('^eng_m[0-9]+$') && !(id in JOB_MYTHIC_ENGRAVINGS()) && cost == 700));
     }
 
+    // purchaseShopCosmetic(): 가격은 ID 접두사 (shop.ts: shop_c_ 300 · shop_r_ 600 · shop_e_ 1200)
+    function shopPurchaseOk() {
+      let o = resource.data;
+      let n = request.resource.data;
+      let id = lastOf(n.progression.ownedCosmetics);
+      let cost = o.economy.soulStones - n.economy.soulStones;
+      return changedIn('progression').hasOnly(['ownedCosmetics'])
+        && appendedOne(o.progression.ownedCosmetics, n.progression.ownedCosmetics)
+        && ((id.matches('^shop_c_[a-z0-9_]+$') && cost == 300)
+            || (id.matches('^shop_r_[a-z0-9_]+$') && cost == 600)
+            || (id.matches('^shop_e_[a-z0-9_]+$') && cost == 1200));
+    }
+
     function isSoulStoneUnlock() {
       return changedTop().hasOnly(['economy', 'progression'])
         && changedIn('economy').hasOnly(['soulStones'])
         && request.resource.data.economy.soulStones >= 0
-        && (artUnlockOk() || engravingUnlockOk());
+        && (artUnlockOk() || engravingUnlockOk() || shopPurchaseOk());
     }
 
-    // grantFateStone(): +1개, 상한 3, 쿨타임 적용
+    // grantFateStone(): +1개, 상한 3, 쿨타임 30분, 하루 3회 (adRewardDay · adRewardsToday는 첫 충전 때 생긴다)
+    // 날짜는 클라이언트 시계 기준이라 서버 날짜 ±1일까지 허용, 되돌릴 수는 없다
     function isFateCharge() {
       let o = resource.data.economy;
       let n = request.resource.data.economy;
+      let oDay = o.get('adRewardDay', -1);
+      let prev = n.adRewardDay == oDay ? o.get('adRewardsToday', 0) : 0;
       return changedTop().hasOnly(['economy'])
-        && changedIn('economy').hasOnly(['fateStones', 'lastAdRewardAt'])
+        && changedIn('economy').hasOnly(['fateStones', 'lastAdRewardAt', 'adRewardDay', 'adRewardsToday'])
         && o.fateStones < MAX_FATE()
         && n.fateStones == o.fateStones + 1
         && notFuture(n.lastAdRewardAt)
-        && n.lastAdRewardAt >= o.lastAdRewardAt + FATE_CHARGE_COOLDOWN_MS();
+        && n.lastAdRewardAt >= o.lastAdRewardAt + FATE_CHARGE_COOLDOWN_MS()
+        && n.adRewardDay is int && n.adRewardDay >= oDay
+        && n.adRewardDay >= dayNow() - 1 && n.adRewardDay <= dayNow() + 1
+        && n.adRewardsToday == prev + 1 && n.adRewardsToday <= MAX_FATE_CHARGES_PER_DAY();
+    }
+
+    // ---------------------------------------------------------------- 업적 (achievements.ts와 같아야 한다)
+    // 조건은 모두 프로필 값으로 검증한다. 보상 받은 업적은 progression.achievements[id] = 받은 시각
+    function ACHIEVEMENT_IDS() {
+      return ['ach_play_1', 'ach_play_10', 'ach_play_50', 'ach_play_200',
+              'ach_top3_1', 'ach_top3_20', 'ach_win_1', 'ach_win_10', 'ach_win_50',
+              'ach_rating_1300', 'ach_rating_1700', 'ach_rebirth_1', 'ach_rebirth_5',
+              'ach_mastery_5', 'ach_mastery_10', 'ach_jobs_3', 'ach_jobs_6',
+              'ach_eng_5', 'ach_eng_15', 'ach_arts_3'];
+    }
+    function lv5(l) { return l >= 5 ? 1 : 0; }
+    function jobsAtLv5(m) {
+      return lv5(m.vanguard.level) + lv5(m.arcanist.level) + lv5(m.ranger.level)
+        + lv5(m.berserker.level) + lv5(m.necromancer.level) + lv5(m.shadowblade.level);
+    }
+    function bestMasteryAtLeast(m, lv) {
+      return m.vanguard.level >= lv || m.arcanist.level >= lv || m.ranger.level >= lv
+        || m.berserker.level >= lv || m.necromancer.level >= lv || m.shadowblade.level >= lv;
+    }
+    // 이번에 받는 업적이 id면: 조건 충족 · 보상 영혼석 정확 · 보상 외형(있으면) 지급
+    function achOk(added, id, stones, cosmetic, cond) {
+      let o = resource.data;
+      let n = request.resource.data;
+      return !(id in added) || (
+        cond
+        && n.economy.soulStones - o.economy.soulStones == stones
+        && notFuture(n.progression.achievements[id])
+        && (cosmetic == ''
+            ? n.progression.ownedCosmetics == o.progression.ownedCosmetics
+            : (cosmetic in o.progression.ownedCosmetics
+               ? n.progression.ownedCosmetics == o.progression.ownedCosmetics
+               : lastOf(n.progression.ownedCosmetics) == cosmetic))
+      );
+    }
+    function isAchievementClaim() {
+      let o = resource.data;
+      let n = request.resource.data;
+      let d = n.progression.achievements.diff(o.progression.achievements);
+      let added = d.addedKeys();
+      let s = n.stats;
+      let p = n.progression;
+      return changedTop().hasOnly(['economy', 'progression'])
+        && changedIn('economy').hasOnly(['soulStones'])
+        && changedIn('progression').hasOnly(['achievements', 'ownedCosmetics'])
+        && d.affectedKeys() == added && added.size() == 1
+        && added.hasOnly(ACHIEVEMENT_IDS())
+        && (n.progression.ownedCosmetics == o.progression.ownedCosmetics
+            || appendedOne(o.progression.ownedCosmetics, n.progression.ownedCosmetics))
+        && achOk(added, 'ach_play_1', 50, '', s.matchesPlayed >= 1)
+        && achOk(added, 'ach_play_10', 100, '', s.matchesPlayed >= 10)
+        && achOk(added, 'ach_play_50', 200, '', s.matchesPlayed >= 50)
+        && achOk(added, 'ach_play_200', 300, 'title_ach_veteran', s.matchesPlayed >= 200)
+        && achOk(added, 'ach_top3_1', 50, '', s.top3 >= 1)
+        && achOk(added, 'ach_top3_20', 200, '', s.top3 >= 20)
+        && achOk(added, 'ach_win_1', 100, '', s.wins >= 1)
+        && achOk(added, 'ach_win_10', 250, '', s.wins >= 10)
+        && achOk(added, 'ach_win_50', 300, 'title_ach_champion', s.wins >= 50)
+        && achOk(added, 'ach_rating_1300', 150, '', s.rating >= 1300)
+        && achOk(added, 'ach_rating_1700', 300, '', s.rating >= 1700)
+        && achOk(added, 'ach_rebirth_1', 100, '', p.rebirthCount >= 1)
+        && achOk(added, 'ach_rebirth_5', 300, 'title_ach_reborn', p.rebirthCount >= 5)
+        && achOk(added, 'ach_mastery_5', 100, '', bestMasteryAtLeast(p.jobMastery, 5))
+        && achOk(added, 'ach_mastery_10', 250, '', bestMasteryAtLeast(p.jobMastery, 10))
+        && achOk(added, 'ach_jobs_3', 200, '', jobsAtLv5(p.jobMastery) >= 3)
+        && achOk(added, 'ach_jobs_6', 300, 'title_ach_allrounder', jobsAtLv5(p.jobMastery) >= 6)
+        && achOk(added, 'ach_eng_5', 100, '', p.unlockedEngravings.size() >= 5)
+        && achOk(added, 'ach_eng_15', 250, '', p.unlockedEngravings.size() >= 15)
+        && achOk(added, 'ach_arts_3', 150, '', p.unlockedArts.size() - DEFAULT_ARTS().size() >= 3);
+    }
+
+    // ---------------------------------------------------------------- 일일 · 주간 과제 (quests.ts와 같아야 한다)
+    // 정의: id → [목표, 보상 영혼석]
+    function QUEST_DEFS() {
+      return {
+        'qd_play_3': [3, 60], 'qd_top4_2': [2, 70], 'qd_top3_1': [1, 70], 'qd_rounds_8': [8, 70],
+        'qd_melee_2': [2, 60], 'qd_ranged_2': [2, 60], 'qd_rebirth_2': [2, 70],
+        'qw_play_15': [15, 200], 'qw_rounds_40': [40, 200], 'qw_win_2': [2, 250]
+      };
+    }
+    function DAILY_QUEST_IDS() {
+      return ['qd_play_3', 'qd_top4_2', 'qd_top3_1', 'qd_rounds_8', 'qd_melee_2', 'qd_ranged_2', 'qd_rebirth_2'];
+    }
+    function freshQuest(e, ids) {
+      return e.keys().hasOnly(['id', 'progress', 'claimed']) && e.id in ids && e.progress == 0 && e.claimed == false;
+    }
+    function freshDaily(l) {
+      return l.size() == 3
+        && freshQuest(l[0], DAILY_QUEST_IDS()) && freshQuest(l[1], DAILY_QUEST_IDS()) && freshQuest(l[2], DAILY_QUEST_IDS())
+        && l[0].id != l[1].id && l[0].id != l[2].id && l[1].id != l[2].id;
+    }
+    function freshWeekly(l) {
+      return l == [{'id': 'qw_play_15', 'progress': 0, 'claimed': false},
+                   {'id': 'qw_rounds_40', 'progress': 0, 'claimed': false},
+                   {'id': 'qw_win_2', 'progress': 0, 'claimed': false}];
+    }
+
+    // refreshQuests(): 날짜 · 주가 바뀌었을 때 새 과제로 교체 (일일 과제 종류는 클라이언트가 정한다 — 보상이 비슷해 허용)
+    function isQuestRefresh() {
+      let o = resource.data.get('quests', {'day': -1, 'week': -1, 'daily': [], 'weekly': []});
+      let n = request.resource.data.quests;
+      return changedTop().hasOnly(['quests'])
+        && n.keys().hasOnly(['day', 'daily', 'week', 'weekly'])
+        && n.day is int && n.day >= o.day
+        && n.day >= dayNow() - 1 && n.day <= dayNow() + 1
+        && n.week == math.floor((n.day + 3) / 7)
+        && (n.day == o.day ? n.daily == o.daily : freshDaily(n.daily))
+        && (n.week == o.week ? n.weekly == o.weekly : freshWeekly(n.weekly));
+    }
+
+    // 정산 때 진행도만: 같은 날 · 같은 주, 각 과제 +10 이하, 목표 초과 불가 (과제가 없거나 그대로여도 됨)
+    function questStep(a, b) {
+      return a == b || (b.keys().hasOnly(['id', 'progress', 'claimed'])
+        && b.id == a.id && a.claimed == false && b.claimed == false
+        && b.progress > a.progress && b.progress - a.progress <= 10
+        && b.progress <= QUEST_DEFS()[a.id][0]);
+    }
+    function questsSettleOk() {
+      let o = resource.data;
+      let n = request.resource.data;
+      return (!('quests' in o) && !('quests' in n))
+        || ('quests' in o && 'quests' in n && (n.quests == o.quests || (
+              n.quests.keys().hasOnly(['day', 'daily', 'week', 'weekly'])
+              && n.quests.day == o.quests.day && n.quests.week == o.quests.week
+              && n.quests.daily.size() == 3 && n.quests.weekly.size() == 3
+              && questStep(o.quests.daily[0], n.quests.daily[0])
+              && questStep(o.quests.daily[1], n.quests.daily[1])
+              && questStep(o.quests.daily[2], n.quests.daily[2])
+              && questStep(o.quests.weekly[0], n.quests.weekly[0])
+              && questStep(o.quests.weekly[1], n.quests.weekly[1])
+              && questStep(o.quests.weekly[2], n.quests.weekly[2]))));
+    }
+
+    // claimQuest(): 완료한 과제 하나의 claimed를 켜고 정해진 보상만
+    function questClaimStep(a, b, stones) {
+      return a == b ? 0 : (
+        (b.keys().hasOnly(['id', 'progress', 'claimed'])
+          && b.id == a.id && b.progress == a.progress
+          && a.claimed == false && b.claimed == true
+          && a.progress >= QUEST_DEFS()[a.id][0]
+          && stones == QUEST_DEFS()[a.id][1]) ? 1 : 99);
+    }
+    function isQuestClaim() {
+      let o = resource.data;
+      let n = request.resource.data;
+      let oq = o.quests;
+      let nq = n.quests;
+      let ds = n.economy.soulStones - o.economy.soulStones;
+      return changedTop().hasOnly(['economy', 'quests'])
+        && changedIn('economy').hasOnly(['soulStones'])
+        && nq.keys().hasOnly(['day', 'daily', 'week', 'weekly'])
+        && nq.day == oq.day && nq.week == oq.week
+        && nq.daily.size() == 3 && nq.weekly.size() == 3
+        && questClaimStep(oq.daily[0], nq.daily[0], ds) + questClaimStep(oq.daily[1], nq.daily[1], ds)
+           + questClaimStep(oq.daily[2], nq.daily[2], ds) + questClaimStep(oq.weekly[0], nq.weekly[0], ds)
+           + questClaimStep(oq.weekly[1], nq.weekly[1], ds) + questClaimStep(oq.weekly[2], nq.weekly[2], ds) == 1;
+    }
+
+    // ---------------------------------------------------------------- 시즌 (ranking.ts와 같아야 한다)
+    function softReset(r) { return 1000 + int((r - 1000) / 2.0); }
+    function seasonStones(peak) {
+      return peak >= 1900 ? 600 : peak >= 1700 ? 500 : peak >= 1500 ? 400
+        : peak >= 1300 ? 300 : peak >= 1100 ? 200 : peak >= 900 ? 100 : 0;
+    }
+    function seasonCosmetic(peak) {
+      return peak >= 1900 ? 'title_season_master' : peak >= 1700 ? 'title_season_diamond'
+        : peak >= 1500 ? 'title_season_platinum' : peak >= 1300 ? 'title_season_gold' : '';
+    }
+
+    // 정산 때 시즌 최고 RP 갱신 (season 필드는 첫 시즌 넘김 때 생긴다)
+    function seasonSettleOk() {
+      let o = resource.data;
+      let n = request.resource.data;
+      return (!('season' in o) && !('season' in n))
+        || ('season' in o && 'season' in n
+            && n.season.keys().hasOnly(['id', 'peakRating'])
+            && n.season.id == o.season.id
+            && n.season.peakRating == (n.stats.rating > o.season.peakRating ? n.stats.rating : o.season.peakRating));
+    }
+
+    // rolloverSeason(): 시즌이 바뀌면 RP 소프트 리셋 + 지난 시즌 최고 티어 보상
+    function isSeasonRollover() {
+      let o = resource.data;
+      let n = request.resource.data;
+      let os = o.get('season', {'id': 0, 'peakRating': o.stats.rating});
+      let cos = seasonCosmetic(os.peakRating);
+      let oc = o.progression.ownedCosmetics;
+      let nc = n.progression.ownedCosmetics;
+      return changedTop().hasOnly(['season', 'stats', 'economy', 'progression'])
+        && os.id < seasonNow()
+        && n.season == {'id': seasonNow(), 'peakRating': softReset(o.stats.rating)}
+        && changedIn('stats').hasOnly(['rating'])
+        && n.stats.rating == softReset(o.stats.rating)
+        && changedIn('economy').hasOnly(['soulStones'])
+        && n.economy.soulStones - o.economy.soulStones == seasonStones(os.peakRating)
+        && changedIn('progression').hasOnly(['ownedCosmetics'])
+        && ((cos == '' || cos in oc) ? nc == oc : (appendedOne(oc, nc) && lastOf(nc) == cos));
     }
 
     match /users/{uid} {
@@ -308,6 +537,10 @@ service cloud.firestore {
         || isMilestoneClaim()
         || isSoulStoneUnlock()
         || isFateCharge()
+        || isAchievementClaim()
+        || isQuestRefresh()
+        || isQuestClaim()
+        || isSeasonRollover()
       );
       allow delete: if false;
     }

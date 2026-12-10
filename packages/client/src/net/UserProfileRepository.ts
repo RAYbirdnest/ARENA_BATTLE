@@ -18,7 +18,18 @@ import {
 import { ARCANE_ARTS, ArcaneArtId } from '@augmentia/shared/data/arcaneArts';
 import { ENGRAVINGS, ENGRAVING_UNLOCK_COST } from '@augmentia/shared/data/engravings';
 import { getJobMasteryMilestones } from '@augmentia/shared/data/cosmetics';
-import { applyMatchRating } from '@augmentia/shared/domain/ranking';
+import { applyMatchRating, seasonIdAt, seasonRewardFor, softResetRating } from '@augmentia/shared/domain/ranking';
+import { ACHIEVEMENTS_BY_ID, achievementValue } from '@augmentia/shared/domain/achievements';
+import {
+  QuestState,
+  applyMatchToQuests,
+  claimQuest as claimQuestState,
+  questDayIndex,
+  questWeekIndex,
+  refreshQuests as refreshQuestState,
+} from '@augmentia/shared/domain/quests';
+import { checkShopPurchase, shopPriceOf } from '@augmentia/shared/data/shop';
+import { isRebirthJob } from '@augmentia/shared/data/jobs';
 import {
   calculateMatchExp,
   calculateMatchSoulStones,
@@ -53,6 +64,9 @@ export interface UserProfileDoc {
     fateStones: number;
     adFreePass: boolean;
     lastAdRewardAt: number;
+    /** 운명석 충전 하루 횟수 (한국 시간 날짜 번호 · 그날 횟수) — 첫 충전 때 생김 */
+    adRewardDay?: number;
+    adRewardsToday?: number;
   };
   progression: SoulProgressionState & {
     unlockedEngravings: string[];
@@ -71,6 +85,10 @@ export interface UserProfileDoc {
     top3: number;
     rating: number;
   };
+  /** 일일 · 주간 과제 (refreshQuests()가 처음 만든다) */
+  quests?: QuestState;
+  /** 시즌 번호 · 이번 시즌 최고 RP (첫 시즌 넘김 때 생긴다) */
+  season?: { id: number; peakRating: number };
 }
 
 const DEFAULT_ARTS: ArcaneArtId[] = ['blink', 'aegis_ward', 'flame_brand', 'purify'];
@@ -235,6 +253,7 @@ export class UserProfileRepository {
       const snap = await tx.get(userRef);
       if (!snap.exists()) throw new Error('USER_NOT_FOUND');
       const data = snap.data() as UserProfileDoc;
+      const nextRating = applyMatchRating(data.stats.rating, params.rank);
 
       // 1) 영혼 레벨업 & 만렙 초과 이월(최대 300)
       let soulLevel = data.progression.soulLevel;
@@ -307,9 +326,18 @@ export class UserProfileRepository {
           wins: data.stats.wins + (params.rank === 1 ? 1 : 0),
           top3: data.stats.top3 + (params.rank <= 3 ? 1 : 0),
           // 1위 +48 ~ 8위 -40, 1000 RP 미만은 잃는 RP 절반 (shared ranking.ts)
-          rating: applyMatchRating(data.stats.rating, params.rank),
+          rating: nextRating,
         },
       };
+      // 과제 진행: 오늘 · 이번 주 과제일 때만 (날이 바뀌었으면 refreshQuests() 후 다음 판부터)
+      const now = Date.now();
+      if (data.quests && data.quests.day === questDayIndex(now) && data.quests.week === questWeekIndex(now)) {
+        nextProfile.quests = applyMatchToQuests(data.quests, { jobId: params.jobId, rank: params.rank, roundWins: params.roundWins });
+      }
+      // 시즌 최고 RP
+      if (data.season) {
+        nextProfile.season = { id: data.season.id, peakRating: Math.max(data.season.peakRating, nextRating) };
+      }
 
       tx.set(userRef, nextProfile);
       return nextProfile;
@@ -481,8 +509,19 @@ export class UserProfileRepository {
     });
   }
 
-  /** 운명석 사전 충전 (상한 3개 — 보상형 광고/일일 충전 연동용) */
-  public async grantFateStone(uid: string, amount = 1): Promise<UserProfileDoc> {
+  /** 오늘 남은 운명석 충전 횟수 · 다음 충전 가능 시각 (UI 표시용) */
+  public static fateChargeStatus(profile: UserProfileDoc, now = Date.now()): { remainingToday: number; nextAvailableAt: number; full: boolean } {
+    const today = questDayIndex(now);
+    const used = profile.economy.adRewardDay === today ? profile.economy.adRewardsToday ?? 0 : 0;
+    return {
+      remainingToday: Math.max(0, MATCH_RULES.MAX_FATE_CHARGES_PER_DAY - used),
+      nextAvailableAt: profile.economy.lastAdRewardAt + MATCH_RULES.FATE_CHARGE_COOLDOWN_MS,
+      full: profile.economy.fateStones >= MATCH_RULES.MAX_FATE_STONES,
+    };
+  }
+
+  /** 운명석 +1 충전 (보상형 광고 연동) — 상한 3개, 30분 간격, 하루 3회 */
+  public async grantFateStone(uid: string): Promise<UserProfileDoc> {
     const { db } = getFirebaseServices();
     const userRef = doc(db, 'users', uid);
 
@@ -490,18 +529,140 @@ export class UserProfileRepository {
       const snap = await tx.get(userRef);
       if (!snap.exists()) throw new Error('USER_NOT_FOUND');
       const data = snap.data() as UserProfileDoc;
-      const nextFate = Math.min(MATCH_RULES.MAX_FATE_STONES, data.economy.fateStones + amount);
+      const now = Date.now();
+      const status = UserProfileRepository.fateChargeStatus(data, now);
+      if (status.full) throw new Error('FATE_STONES_FULL');
+      if (status.remainingToday <= 0) throw new Error('FATE_DAILY_LIMIT');
+      if (now < status.nextAvailableAt) throw new Error('FATE_COOLDOWN');
+      const today = questDayIndex(now);
 
       const next: UserProfileDoc = {
         ...data,
         economy: {
           ...data.economy,
-          fateStones: nextFate,
-          lastAdRewardAt: Date.now(),
+          fateStones: data.economy.fateStones + 1,
+          lastAdRewardAt: now,
+          adRewardDay: today,
+          adRewardsToday: (data.economy.adRewardDay === today ? data.economy.adRewardsToday ?? 0 : 0) + 1,
         },
       };
       tx.set(userRef, next);
       return next;
+    });
+  }
+
+  /** 외형 상점 구매 (가격은 ID 접두사로 정해짐, shop.ts) */
+  public async purchaseShopCosmetic(uid: string, cosmeticId: string): Promise<UserProfileDoc> {
+    const { db } = getFirebaseServices();
+    const userRef = doc(db, 'users', uid);
+    return runTransaction(db, async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists()) throw new Error('USER_NOT_FOUND');
+      const data = snap.data() as UserProfileDoc;
+      const err = checkShopPurchase(cosmeticId, data.economy.soulStones, data.progression.ownedCosmetics);
+      if (err) throw new Error(err);
+      const next: UserProfileDoc = {
+        ...data,
+        economy: { ...data.economy, soulStones: data.economy.soulStones - (shopPriceOf(cosmeticId) ?? 0) },
+        progression: { ...data.progression, ownedCosmetics: [...data.progression.ownedCosmetics, cosmeticId] },
+      };
+      tx.set(userRef, next);
+      return next;
+    });
+  }
+
+  /** 업적 보상 받기 (조건은 프로필 값으로 판정, 규칙도 같은 값으로 검증) */
+  public async claimAchievement(uid: string, achievementId: string): Promise<UserProfileDoc> {
+    const { db } = getFirebaseServices();
+    const userRef = doc(db, 'users', uid);
+    return runTransaction(db, async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists()) throw new Error('USER_NOT_FOUND');
+      const data = snap.data() as UserProfileDoc;
+      const def = ACHIEVEMENTS_BY_ID[achievementId];
+      if (!def) throw new Error('NO_SUCH_ACHIEVEMENT');
+      if (data.progression.achievements[achievementId] !== undefined) throw new Error('ALREADY_CLAIMED');
+      if (achievementValue(def.metric, data) < def.target) throw new Error('NOT_COMPLETE');
+      const cos = def.rewardCosmeticId;
+      const next: UserProfileDoc = {
+        ...data,
+        economy: { ...data.economy, soulStones: data.economy.soulStones + def.rewardSoulStones },
+        progression: {
+          ...data.progression,
+          achievements: { ...data.progression.achievements, [achievementId]: Date.now() },
+          ownedCosmetics: cos && !data.progression.ownedCosmetics.includes(cos)
+            ? [...data.progression.ownedCosmetics, cos]
+            : data.progression.ownedCosmetics,
+        },
+      };
+      tx.set(userRef, next);
+      return next;
+    });
+  }
+
+  /** 날짜 · 주가 바뀌었으면 과제 교체 (로비 진입 시 호출). 바뀐 게 없으면 쓰지 않는다 */
+  public async refreshQuests(uid: string): Promise<UserProfileDoc> {
+    const { db } = getFirebaseServices();
+    const userRef = doc(db, 'users', uid);
+    return runTransaction(db, async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists()) throw new Error('USER_NOT_FOUND');
+      const data = snap.data() as UserProfileDoc;
+      const hasRebirthJob = data.progression.unlockedJobs.some((j) => isRebirthJob(j));
+      const quests = refreshQuestState(data.quests, uid, Date.now(), hasRebirthJob);
+      if (quests === data.quests) return data;
+      const next: UserProfileDoc = { ...data, quests };
+      tx.set(userRef, next);
+      return next;
+    });
+  }
+
+  /** 완료한 과제 보상 받기 */
+  public async claimQuest(uid: string, questId: string): Promise<UserProfileDoc> {
+    const { db } = getFirebaseServices();
+    const userRef = doc(db, 'users', uid);
+    return runTransaction(db, async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists()) throw new Error('USER_NOT_FOUND');
+      const data = snap.data() as UserProfileDoc;
+      if (!data.quests) throw new Error('NO_QUESTS');
+      const res = claimQuestState(data.quests, questId);
+      if ('error' in res) throw new Error(res.error);
+      const next: UserProfileDoc = {
+        ...data,
+        economy: { ...data.economy, soulStones: data.economy.soulStones + res.soulStones },
+        quests: res.state,
+      };
+      tx.set(userRef, next);
+      return next;
+    });
+  }
+
+  /** 시즌이 바뀌었으면 RP 소프트 리셋 + 지난 시즌 최고 티어 보상 (로비 진입 시 호출) */
+  public async rolloverSeasonIfNeeded(uid: string): Promise<{ profile: UserProfileDoc; reward: { soulStones: number; cosmeticId: string | null } | null }> {
+    const { db } = getFirebaseServices();
+    const userRef = doc(db, 'users', uid);
+    return runTransaction(db, async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists()) throw new Error('USER_NOT_FOUND');
+      const data = snap.data() as UserProfileDoc;
+      const current = seasonIdAt(Date.now());
+      const prev = data.season ?? { id: 0, peakRating: data.stats.rating };
+      if (prev.id >= current) return { profile: data, reward: null };
+      const reward = seasonRewardFor(prev.peakRating, data.progression.ownedCosmetics);
+      const rating = softResetRating(data.stats.rating);
+      const next: UserProfileDoc = {
+        ...data,
+        season: { id: current, peakRating: rating },
+        stats: { ...data.stats, rating },
+        economy: { ...data.economy, soulStones: data.economy.soulStones + reward.soulStones },
+        progression: {
+          ...data.progression,
+          ownedCosmetics: reward.cosmeticId ? [...data.progression.ownedCosmetics, reward.cosmeticId] : data.progression.ownedCosmetics,
+        },
+      };
+      tx.set(userRef, next);
+      return { profile: next, reward: { soulStones: reward.soulStones, cosmeticId: reward.cosmeticId } };
     });
   }
 
