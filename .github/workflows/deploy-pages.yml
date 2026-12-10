@@ -1,0 +1,56 @@
+# main 브랜치에 올라올 때마다 게임을 빌드해서 GitHub Pages에 올린다.
+# 주소: https://<GitHub 아이디>.github.io/<저장소 이름>/
+# 처음 한 번만: 저장소 Settings → Pages → Source 를 "GitHub Actions" 로 바꿔야 한다.
+name: 게임 배포 (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'firebase/**'
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 의존성 설치
+        run: npm ci
+
+      - name: 클라이언트 빌드
+        run: npm run build:client
+        # Firebase 키를 넣으려면 저장소 Settings → Secrets and variables → Actions → Variables 에
+        # VITE_FIREBASE_* 값을 등록하고 아래 env 를 풀어 준다. 지금은 비워 두면 오프라인(봇전) 모드로 동작한다.
+        # env:
+        #   VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: packages/client/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
