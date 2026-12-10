@@ -38,6 +38,8 @@ export interface RingAssignment {
   slots: readonly [number, number];
   /** 상대가 영혼 잔상 · 봇이면 true (로컬에서 시뮬레이션) */
   vsAi: boolean;
+  /** 화면에 띄울 이름 (슬롯 → 닉네임 · 잔상 이름) */
+  names?: Readonly<Record<number, string>>;
 }
 
 /** 오디오 · 연출용 이벤트 */

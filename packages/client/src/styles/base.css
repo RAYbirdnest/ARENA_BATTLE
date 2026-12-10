@@ -115,3 +115,13 @@ body {
   opacity: 0.45;
   cursor: not-allowed;
 }
+.boot-error {
+  position: fixed;
+  inset: auto 16px 16px 16px;
+  background: #2d1b22;
+  border: 1px solid var(--accent-red);
+  color: #ffd7dc;
+  padding: 12px;
+  border-radius: 8px;
+  z-index: 100;
+}

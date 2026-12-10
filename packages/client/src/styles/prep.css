@@ -262,3 +262,18 @@
     grid-template-columns: 1fr;
   }
 }
+/* 추천 카드 */
+.draft-card.recommended { box-shadow: 0 0 0 2px var(--accent-gold), 0 0 14px rgba(254, 202, 87, 0.35); position: relative; }
+.draft-card .card-reco {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--accent-gold);
+  color: #1e2230;
+  font-size: 11px;
+  font-weight: bold;
+  padding: 2px 8px;
+  border-radius: 10px;
+  white-space: nowrap;
+}

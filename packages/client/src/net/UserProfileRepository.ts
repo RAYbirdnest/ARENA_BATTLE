@@ -1,3 +1,4 @@
+// Firestore와 같은 이름의 함수 — 온라인이면 Firestore, 오프라인 게스트면 localStorage (profileDb.ts)
 import {
   doc,
   getDoc,
@@ -8,7 +9,7 @@ import {
   query,
   limit,
   getDocs,
-} from 'firebase/firestore';
+} from './profileDb';
 import {
   JobId,
   MATCH_RULES,
@@ -178,7 +179,8 @@ export class UserProfileRepository {
   public async reserveNickname(uid: string, rawName: string): Promise<boolean> {
     const trimmed = rawName.trim();
     const normalized = trimmed.toLowerCase();
-    if (trimmed.length < 2 || trimmed.length > 16) return false;
+    // Firestore 규칙과 같은 조건: 한글 · 영문 · 숫자 · 밑줄 2~16자
+    if (!/^[가-힣A-Za-z0-9_]{2,16}$/.test(trimmed)) return false;
 
     const { db } = getFirebaseServices();
     const nameRef = doc(db, 'nicknames', normalized);

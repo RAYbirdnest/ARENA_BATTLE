@@ -120,3 +120,55 @@ body.input-touch #mobile-controls {
   grid-column: span 2;
   border-radius: 28px;
 }
+/* 로비에서는 전투 HUD를 숨긴다 */
+body:not(.in-match) #hud-top,
+body:not(.in-match) #pc-skillbar,
+body:not(.in-match) #mobile-controls,
+body:not(.in-match) #match-standings {
+  display: none !important;
+}
+
+#hud-top .hud-btn {
+  background: var(--bg-control);
+  color: #ffffff;
+  border: 1px solid var(--border-mid);
+  padding: 3px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.skill-box { position: relative; }
+.skill-box .sk-name {
+  position: absolute;
+  bottom: -15px;
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-weight: normal;
+}
+.skill-box.on-cd { border-color: #2f3542; opacity: 0.7; }
+
+/* 링 시작 · 승패 알림 */
+#ring-banner {
+  position: fixed;
+  left: 50%;
+  top: 30%;
+  transform: translate(-50%, -50%) scale(0.85);
+  text-align: center;
+  pointer-events: none;
+  z-index: 20;
+  opacity: 0;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  text-shadow: 0 3px 0 #000, 0 0 12px rgba(0, 0, 0, 0.8);
+}
+#ring-banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+#ring-banner .rb-title { font-size: clamp(28px, 6vw, 46px); font-weight: 800; }
+#ring-banner .rb-sub { font-size: clamp(14px, 2.6vw, 20px); color: #dfe4ea; margin-top: 4px; }
+body:not(.in-match) #ring-banner { display: none; }
+
+#hud-top { white-space: nowrap; }
+@media (max-width: 480px) {
+  #hud-top { font-size: 11px; gap: 6px; padding: 4px 8px; }
+  #hud-top .hud-btn { padding: 2px 6px; font-size: 11px; }
+}

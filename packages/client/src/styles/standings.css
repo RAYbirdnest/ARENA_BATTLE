@@ -1,0 +1,26 @@
+#match-standings {
+  position: fixed;
+  left: max(10px, env(safe-area-inset-left));
+  top: max(60px, calc(env(safe-area-inset-top) + 48px));
+  width: 236px;
+  background: rgba(18, 19, 26, 0.82);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 11px;
+  z-index: 10;
+  pointer-events: none;
+}
+.st-title { font-weight: bold; color: var(--text-muted); margin-bottom: 4px; }
+.st-row { display: grid; grid-template-columns: 1fr 66px 34px 34px 14px; gap: 4px; align-items: center; padding: 2px 0; }
+.st-row.me { color: #a5d8ff; font-weight: bold; }
+.st-row.out { opacity: 0.4; }
+.st-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.st-job { color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-flame { height: 5px; background: #2f3542; border-radius: 3px; overflow: hidden; }
+.st-flame i { display: block; height: 100%; background: linear-gradient(90deg, #ff6b81, #feca57); }
+.st-num { text-align: right; }
+.st-win { color: var(--accent-green); font-weight: bold; }
+.st-lose { color: var(--accent-red); font-weight: bold; }
+body.input-touch #match-standings { top: auto; bottom: 170px; width: 180px; font-size: 10px; }
+@media (max-width: 700px) { #match-standings { display: none !important; } }

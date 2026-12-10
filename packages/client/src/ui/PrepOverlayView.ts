@@ -16,6 +16,8 @@ export interface PrepUiCallbacks {
 
 export class PrepOverlayView {
   private root: HTMLDivElement;
+  /** 직전에 그린 화면 (타이머 제외). 같으면 타이머 글자만 바꿔 버튼이 다시 만들어지지 않게 한다 */
+  private lastKey = '';
 
   constructor(parent: HTMLElement, private readonly cb: PrepUiCallbacks) {
     this.root = document.createElement('div');
@@ -26,13 +28,13 @@ export class PrepOverlayView {
 
   public render(state: MatchPublicState, mySlotId: number, serverNowMs: number): void {
     if (state.phase !== 'PREP') {
-      this.root.style.display = 'none';
+      this.hide();
       return;
     }
 
     const me = state.players.find((p) => p.slotId === mySlotId);
     if (!me || me.eliminated) {
-      this.root.style.display = 'none';
+      this.hide();
       return;
     }
 
@@ -67,12 +69,12 @@ export class PrepOverlayView {
     const canBuyScroll = me.activeDraft === null && me.gold >= scrollCost;
     const lockArt = me.engravings.includes('eng_m05');
 
-    this.root.innerHTML = `
+    const html = `
       <div class="prep-topbar">
         <div class="prep-round">
           <strong>R${state.round} 정비</strong>
           ${state.isMythicResonance ? '<span class="prep-mythic-tag">✨ 신화 각인 공명</span>' : ''}
-          <span class="prep-timer">${remainSec}s</span>
+          <span class="prep-timer" id="prep-timer">__TIMER__</span>
         </div>
         <div class="prep-scouting">
           <div class="scout-title">🔮 예지의 수정 (다음 상대): <strong>${oppText}</strong></div>
@@ -111,7 +113,18 @@ export class PrepOverlayView {
       </div>
     `;
 
-    this.bindEvents(me);
+    if (html !== this.lastKey) {
+      this.lastKey = html;
+      this.root.innerHTML = html;
+      this.bindEvents(me);
+    }
+    const timer = this.root.querySelector<HTMLElement>('#prep-timer');
+    if (timer) timer.textContent = `${remainSec}s`;
+  }
+
+  public hide(): void {
+    this.root.style.display = 'none';
+    this.lastKey = '';
   }
 
   private renderDraftCards(me: TournamentPlayer): string {
@@ -132,7 +145,8 @@ export class PrepOverlayView {
       </div>
       <div class="draft-grid">
         ${draft.options.map((opt, idx) => `
-          <button class="draft-card tier-${opt.tier.toLowerCase()}" data-draft-idx="${idx}">
+          <button class="draft-card tier-${opt.tier.toLowerCase()} ${opt.recommended ? 'recommended' : ''}" data-draft-idx="${idx}">
+            ${opt.recommended ? `<div class="card-reco">추천${opt.recommendReason ? ` · ${opt.recommendReason}` : ''}</div>` : ''}
             <div class="card-tier">${opt.tier}${opt.tagLabel ? ` · ${opt.tagLabel}` : ''}</div>
             <div class="card-name">${opt.name}</div>
             <div class="card-desc">${opt.desc}</div>

@@ -19,6 +19,7 @@ import {
 } from '@augmentia/shared/domain/progression';
 import { DEFAULT_JOB_LOADOUT, JOB_PALETTES } from '../engine/rendering/AssetManifest';
 import { UserProfileDoc } from '../net/UserProfileRepository';
+import { describeError } from './errorText';
 
 export type LobbyTab = 'PLAY' | 'REBIRTH' | 'MASTERY' | 'SANCTUARY';
 
@@ -77,6 +78,17 @@ export class LobbyView {
         this.render();
       }
     }, 2600);
+  }
+
+  /** 콜백 실행: 실패하면 이유를 알림으로 보여 주고 false */
+  private async safe(fn: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await fn();
+      return true;
+    } catch (err) {
+      this.setToast(describeError(err));
+      return false;
+    }
   }
 
   private getCurrentCosmeticParts(p: UserProfileDoc) {
@@ -484,16 +496,16 @@ export class LobbyView {
       editNameBtn.onclick = async () => {
         const next = window.prompt('새 닉네임 (2~16자)', p.nickname);
         if (!next || next.trim() === p.nickname) return;
-        const ok = await this.cb.onChangeNickname(next);
-        this.setToast(ok ? '닉네임이 변경되었습니다.' : '이미 사용 중이거나 잘못된 닉네임입니다.');
+        let ok = false;
+        if (!(await this.safe(async () => { ok = await this.cb.onChangeNickname(next); }))) return;
+        this.setToast(ok ? '닉네임이 변경되었습니다.' : '이미 쓰는 이름이거나 형식이 맞지 않아요 (한글 · 영문 · 숫자 · _ 2~16자).');
       };
     }
 
     const chargeFateBtn = this.root.querySelector<HTMLButtonElement>('#lb-charge-fate');
     if (chargeFateBtn) {
       chargeFateBtn.onclick = async () => {
-        await this.cb.onChargeFateStone();
-        this.setToast('운명석 +1 충전 완료!');
+        if (await this.safe(() => this.cb.onChargeFateStone())) this.setToast('운명석 +1 충전 완료!');
       };
     }
 
@@ -501,21 +513,21 @@ export class LobbyView {
       btn.onclick = async () => {
         const jobId = btn.dataset.selectJob as JobId;
         const def = DEFAULT_JOB_LOADOUT[jobId];
-        await this.cb.onSaveLoadout({
+        await this.safe(() => this.cb.onSaveLoadout({
           selectedJobId: jobId,
           defaultArtId: p.loadout.defaultArtId,
           cosmeticParts: { ...this.getCurrentCosmeticParts(p), body: def.body, weapon: def.weapon },
-        });
+        }));
       };
     });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-select-art]').forEach((btn) => {
       btn.onclick = async () => {
-        await this.cb.onSaveLoadout({
+        await this.safe(() => this.cb.onSaveLoadout({
           selectedJobId: p.loadout.selectedJobId,
           defaultArtId: btn.dataset.selectArt as ArcaneArtId,
           cosmeticParts: this.getCurrentCosmeticParts(p),
-        });
+        }));
       };
     });
 
@@ -557,7 +569,7 @@ export class LobbyView {
     if (rebirthBtn) {
       rebirthBtn.onclick = async () => {
         if (!window.confirm('영혼 레벨을 Lv.1로 초기화하고 환생 의식을 진행할까요? (직업 숙련도는 보존됩니다)')) return;
-        await this.cb.onPerformRebirth(this.selectedPromotionTarget);
+        if (!(await this.safe(() => this.cb.onPerformRebirth(this.selectedPromotionTarget)))) return;
         this.selectedPromotionTarget = undefined;
         this.setToast('🌀 환생 의식이 완료되었습니다!');
       };
@@ -573,8 +585,9 @@ export class LobbyView {
     this.root.querySelectorAll<HTMLButtonElement>('[data-claim-ms]').forEach((btn) => {
       btn.onclick = async () => {
         const [jId, lvStr] = (btn.dataset.claimMs ?? '').split(':');
-        await this.cb.onClaimMilestone(jId as JobId, Number(lvStr) as 2 | 3 | 4 | 5 | 7 | 10);
-        this.setToast('숙련도 보상을 수령했습니다!');
+        if (await this.safe(() => this.cb.onClaimMilestone(jId as JobId, Number(lvStr) as 2 | 3 | 4 | 5 | 7 | 10))) {
+          this.setToast('숙련도 보상을 수령했습니다!');
+        }
       };
     });
 
@@ -584,7 +597,7 @@ export class LobbyView {
         const weapon = this.root.querySelector<HTMLSelectElement>('#cos-weapon')!.value;
         const cloakVal = this.root.querySelector<HTMLSelectElement>('#cos-cloak')!.value;
         const aura = this.root.querySelector<HTMLSelectElement>('#cos-aura')!.value as 'none' | 'silver' | 'gold' | 'prismatic';
-        await this.cb.onSaveLoadout({
+        const saved = await this.safe(() => this.cb.onSaveLoadout({
           selectedJobId: p.loadout.selectedJobId,
           defaultArtId: p.loadout.defaultArtId,
           cosmeticParts: {
@@ -593,22 +606,24 @@ export class LobbyView {
             cloak: cloakVal || null,
             aura,
           },
-        });
-        this.setToast('외형이 저장되었습니다.');
+        }));
+        if (saved) this.setToast('외형이 저장되었습니다.');
       };
     }
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-unlock-art]').forEach((btn) => {
       btn.onclick = async () => {
-        await this.cb.onUnlockItem({ kind: 'ART', id: btn.dataset.unlockArt as ArcaneArtId });
-        this.setToast('고유 비술이 해금되었습니다!');
+        if (await this.safe(() => this.cb.onUnlockItem({ kind: 'ART', id: btn.dataset.unlockArt as ArcaneArtId }))) {
+          this.setToast('고유 비술이 해금되었습니다!');
+        }
       };
     });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-unlock-eng]').forEach((btn) => {
       btn.onclick = async () => {
-        await this.cb.onUnlockItem({ kind: 'ENGRAVING', id: btn.dataset.unlockEng! });
-        this.setToast('새 각인이 매치 풀에 추가되었습니다!');
+        if (await this.safe(() => this.cb.onUnlockItem({ kind: 'ENGRAVING', id: btn.dataset.unlockEng! }))) {
+          this.setToast('새 각인이 매치 풀에 추가되었습니다!');
+        }
       };
     });
   }

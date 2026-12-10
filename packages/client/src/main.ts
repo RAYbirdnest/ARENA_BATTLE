@@ -1,39 +1,53 @@
 import './styles/base.css';
 import './styles/hud.css';
 import Phaser from 'phaser';
-import { JobId } from '@augmentia/shared/data/constants';
-import { CompactRingSnapshot } from '@augmentia/shared/domain/ringState';
-import { IMatchTransport } from '@augmentia/shared/protocol/transport';
+import { ARCANE_ARTS } from '@augmentia/shared/data/arcaneArts';
+import { JobId, SIM } from '@augmentia/shared/data/constants';
+import { getJobSkills } from '@augmentia/shared/data/skills';
+import { CompactRingSnapshot, readCompactUnit } from '@augmentia/shared/domain/ringState';
+import { IMatchTransport, MatchEvent } from '@augmentia/shared/protocol/transport';
 import { MatchPublicState } from '@augmentia/shared/simulation/matchDirector';
-import { LobbyAppController } from './app/LobbyAppController';
+import { JOBS } from '@augmentia/shared/data/jobs';
+import { LobbyAppController, MatchMountOptions } from './app/LobbyAppController';
 import { ArenaScene } from './engine/ArenaScene';
 import { InputController } from './input/InputController';
 import { PrepOverlayView } from './ui/PrepOverlayView';
+import { StandingsView } from './ui/StandingsView';
 import { audioManager } from './audio/AudioManager';
 import { bindAudioToTransport } from './audio/AudioEventBridge';
 import { getServerNowMs } from './net/firebaseClient';
-import { LocalBotTransport } from './net/LocalBotTransport';
 
 const uiMount = document.body;
 const arenaScene = new ArenaScene();
 
-new Phaser.Game({
+const game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game-root',
-  width: 640,
-  height: 360,
-  pixelArt: true,
-  roundPixels: false,
+  backgroundColor: '#0b0c12',
+  antialias: true,
   scale: {
-    mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH,
+    mode: Phaser.Scale.RESIZE,
+    width: window.innerWidth,
+    height: window.innerHeight,
   },
   scene: [arenaScene],
 });
 
+// 터치 기기면 처음부터 모바일 조작을 보여 준다
+if (window.matchMedia('(pointer: coarse)').matches) {
+  document.body.classList.add('input-touch');
+  document.body.classList.remove('input-pc');
+}
+
 let activeTransport: IMatchTransport | null = null;
 let activeInput: InputController | null = null;
 let unbindAudio: (() => void) | null = null;
+let lastState: MatchPublicState | null = null;
+
+const setTxt = (id: string, text: string) => {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+};
 
 const prepView = new PrepOverlayView(uiMount, {
   onPickDraft: (optionIndex) => {
@@ -57,58 +71,105 @@ const prepView = new PrepOverlayView(uiMount, {
     activeTransport?.sendCommand({ type: 'SET_READY', ready });
   },
 });
+const standings = new StandingsView(uiMount);
 
 const fmtCd = (cd10: number) => (cd10 <= 0 ? 'READY' : `${(cd10 / 10).toFixed(1)}s`);
+
+function setSkillNames(jobId: JobId, artId: keyof typeof ARCANE_ARTS): void {
+  const skills = getJobSkills(jobId);
+  setTxt('nm-q', skills.Q.name);
+  setTxt('nm-e', skills.E.name);
+  setTxt('nm-r', skills.R.name);
+  setTxt('nm-art', ARCANE_ARTS[artId]?.name ?? '비술');
+  for (const [key, def] of [['q', skills.Q], ['e', skills.E], ['r', skills.R]] as const) {
+    document.getElementById(`sk-${key}`)?.setAttribute('title', `${def.name}: ${def.desc}`);
+  }
+}
 
 function updateCombatHud(snap: CompactRingSnapshot, mySlotId: number): void {
   const me = snap.u[mySlotId];
   if (!me) return;
-  const [, , , , , , , , , , q10 = 0, e10 = 0, r10 = 0, d10 = 0, a10 = 0] = me;
-
-  const setTxt = (id: string, text: string) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = text;
-  };
-  setTxt('cd-q', fmtCd(q10));     setTxt('mcd-q', fmtCd(q10));
-  setTxt('cd-e', fmtCd(e10));     setTxt('mcd-e', fmtCd(e10));
-  setTxt('cd-r', fmtCd(r10));     setTxt('mcd-r', fmtCd(r10));
-  setTxt('cd-dash', fmtCd(d10));  setTxt('mcd-dash', fmtCd(d10));
-  setTxt('cd-art', fmtCd(a10));   setTxt('mcd-art', fmtCd(a10));
-
-  // r: 승자 슬롯, 진행 중이면 -1 (RTDB가 null을 저장하지 않아 숫자로 바꿈)
+  const u = readCompactUnit(me);
+  const cds: [string, number][] = [
+    ['q', u.cooldownSec.Q], ['e', u.cooldownSec.E], ['r', u.cooldownSec.R], ['dash', u.dashCharges > 0 ? 0 : u.cooldownSec.DASH], ['art', u.cooldownSec.ART],
+  ];
+  for (const [key, sec] of cds) {
+    setTxt(`cd-${key}`, fmtCd(sec * 10));
+    setTxt(`mcd-${key}`, sec > 0 ? sec.toFixed(1) : '');
+    document.getElementById(`sk-${key}`)?.classList.toggle('on-cd', sec > 0);
+  }
   if (snap.r >= 0) {
     setTxt('txt-status', snap.r === mySlotId ? '🏆 라운드 승리!' : '💀 라운드 패배');
   } else {
-    setTxt('txt-status', `⚔️ 전투 ${(snap.t / 20).toFixed(1)}s`);
+    const sec = snap.t / SIM.TICK_RATE;
+    const round = lastState ? `R${lastState.round} · ` : '';
+    setTxt('txt-status', `${round}⚔️ ${sec.toFixed(1)}s / 45s`);
   }
 }
 
-function mountTransportToArena(
-  transport: IMatchTransport,
-  opts?: { slotJobs?: Record<number, JobId>; localCosmetics?: Record<string, unknown> }
-): void {
-  activeInput?.destroy();
-  unbindAudio?.();
+function onMatchState(state: MatchPublicState, mySlotId: number): void {
+  lastState = state;
+  const me = state.players.find((p) => p.slotId === mySlotId);
+  if (me) setTxt('nm-art', ARCANE_ARTS[me.artId]?.name ?? '비술');
+  prepView.render(state, mySlotId, getServerNowMs());
+  standings.render(state, mySlotId);
+  if (state.phase === 'PREP') setTxt('txt-status', `R${state.round} 정비`);
+  else if (state.phase === 'ROUND_RESULT') setTxt('txt-status', `R${state.round} 결과`);
+}
 
+function onMatchEvent(e: MatchEvent): void {
+  if (e.type === 'MATCH_END') setTxt('txt-status', e.placement === 1 ? '👑 우승!' : `최종 ${e.placement}위`);
+}
+
+function mountMatch(transport: IMatchTransport, opts: MatchMountOptions): void {
+  unmountMatch();
   activeTransport = transport;
-  activeInput = new InputController(transport as unknown as LocalBotTransport);
-  unbindAudio = bindAudioToTransport(transport);
-
+  activeInput = new InputController(transport);
+  unbindAudio = bindAudioToTransport(transport, (slot) => {
+    const job = opts.jobOf(slot);
+    return job ? JOBS[job].autoAttack.kind === 'MELEE_ARC' : false;
+  });
+  const myJob = opts.jobOf(transport.mySlotId) ?? 'vanguard';
+  setSkillNames(myJob, app.currentArt());
+  setTxt('txt-status', opts.mode === 'PRACTICE' ? '🤖 1v1 연습전' : '⚔️ 8인 아레나');
   arenaScene.attachTransport({
     transport,
     inputCtrl: activeInput,
-    slotJobs: opts?.slotJobs,
-    localCosmetics: opts?.localCosmetics,
     hooks: {
       onHudUpdate: updateCombatHud,
-      onMatchStateUpdate: (state: MatchPublicState, mySlotId: number) => {
-        prepView.render(state, mySlotId, getServerNowMs());
-      },
+      onMatchStateUpdate: onMatchState,
+      onEvent: onMatchEvent,
     },
   });
 }
 
-// Vite 환경변수에서 Firebase 설정 로드 (packages/client/.env.local)
+function unmountMatch(): void {
+  arenaScene.detachTransport();
+  activeInput?.destroy();
+  activeInput = null;
+  unbindAudio?.();
+  unbindAudio = null;
+  activeTransport = null;
+  lastState = null;
+  prepView.hide();
+  standings.hide();
+}
+
+// 상단 버튼
+const muteBtn = document.getElementById('btn-mute');
+const syncMute = () => { if (muteBtn) muteBtn.textContent = audioManager.muted ? '🔇' : '🔊'; };
+syncMute();
+muteBtn?.addEventListener('click', () => {
+  audioManager.setMuted(!audioManager.muted);
+  syncMute();
+});
+document.getElementById('btn-leave')?.addEventListener('click', () => {
+  const tournament = document.body.dataset.matchMode === 'TOURNAMENT';
+  if (tournament && !window.confirm('매치를 포기하고 로비로 나갈까요? (보상 없음)')) return;
+  app.backToLobby();
+});
+
+// Vite 환경변수에서 Firebase 설정 (packages/client/.env.local). 비어 있으면 오프라인 게스트 모드
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY ?? '',
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ?? '',
@@ -119,36 +180,13 @@ const firebaseConfig = {
 
 const app = new LobbyAppController();
 void audioManager.preloadConfiguredAssets();
+app.boot(firebaseConfig, uiMount, { mountMatch, unmountMatch }).catch((err: unknown) => {
+  console.error(err);
+  const box = document.createElement('div');
+  box.className = 'boot-error';
+  box.textContent = `시작하지 못했어요: ${err instanceof Error ? err.message : String(err)}`;
+  document.body.appendChild(box);
+});
 
-void app.boot(
-  firebaseConfig,
-  uiMount,
-  // 1) 8인 아레나 실시간 매칭 입장 (FirebaseMatchTransport → 추후 ColyseusMatchTransport 1줄 교체)
-  (transport) => {
-    mountTransportToArena(transport);
-  },
-  // 2) 로컬 1v1 연습전 입장 (네트워크 0, 내 로드아웃 그대로 즉시 테스트)
-  (profile) => {
-    const botCandidates: JobId[] = [
-      'vanguard',
-      'arcanist',
-      'ranger',
-      'berserker',
-      'necromancer',
-      'shadowblade',
-    ].filter((j) => j !== profile.loadout.selectedJobId) as JobId[];
-    const botJob = botCandidates[Math.floor(Math.random() * botCandidates.length)] ?? 'vanguard';
-
-    const localTransport = new LocalBotTransport();
-    mountTransportToArena(localTransport as unknown as IMatchTransport, {
-      slotJobs: { 0: profile.loadout.selectedJobId, 1: botJob },
-    });
-    localTransport.startLocalDuel({
-      playerJob: profile.loadout.selectedJobId,
-      playerArt: profile.loadout.defaultArtId,
-      botJob,
-      mapId: 'sanctuary_courtyard',
-      round: 1,
-    });
-  }
-);
+// 개발 중 확인용
+(window as unknown as { __augmentia?: unknown }).__augmentia = { game, app, arenaScene };

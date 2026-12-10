@@ -27,5 +27,8 @@ jobs:
       - name: 타입 검사
         run: npm run typecheck
 
+      - name: 클라이언트 빌드
+        run: npm run build:client
+
       - name: 단위 테스트
         run: npm test
