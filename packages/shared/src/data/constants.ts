@@ -35,7 +35,7 @@ export const MATCH_RULES = {
   ROUND_WIN_GOLD: 100,
   PREP_MS_FIRST: 25000,
   PREP_MS: 16000,              // 한 판 5~7분 목표에 맞춰 단축 (분석: 25초면 최대 약 10분)
-  COMBAT_MAX_MS: 52000,
+  COMBAT_MAX_MS: 60000,
   RESULT_MS: 3000,
   /** 영혼 잔상이 링 시뮬레이션에서 쓰는 슬롯 번호 */
   ECHO_SLOT: 99,
@@ -57,9 +57,10 @@ export const COMBAT_RULES = {
   CC_DR_WINDOW_SEC: 6.0,
   CC_DR_MIN_DURATION_SEC: 0.20,
   MANA_CRYSTAL_SPAWN_SEC: [10, 25] as const,
-  BARRIER_SHRINK_START_SEC: 15,
-  BARRIER_SHRINK_END_SEC: 40,
-  ROUND_TIMEOUT_SEC: 45,
+  // 자기장(결계 축소): 15→40초 · 반지름 470이면 초당 약 19px로 빨라서 18→50초로 늦춤 (초당 약 15px)
+  BARRIER_SHRINK_START_SEC: 18,
+  BARRIER_SHRINK_END_SEC: 50,
+  ROUND_TIMEOUT_SEC: 54,
   BARRIER_HEAL_REDUCTION: 0.60,
   // 라운드 성장 (2라운드부터 라운드마다 누적)
   ROUND_SCALING_HP: 100,

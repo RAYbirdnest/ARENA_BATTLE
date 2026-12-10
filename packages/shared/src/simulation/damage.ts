@@ -120,7 +120,7 @@ export function addShield(unit: RingUnitState, amount: number, durationSec: numb
 export function tickTimers(unit: RingUnitState, dt: number): void {
   for (const sh of unit.shields) sh.remainingSec -= dt;
   unit.shields = unit.shields.filter((s) => s.remainingSec > 0 && s.amount > 0.01);
-  for (const k of ['Q', 'E', 'R', 'DASH', 'ART'] as const) unit.cooldowns[k] = Math.max(0, unit.cooldowns[k] - dt);
+  for (const k of ['Q', 'E', 'R', 'DASH', 'ART', 'FLARE'] as const) unit.cooldowns[k] = Math.max(0, unit.cooldowns[k] - dt);
   unit.autoAttackCdSec = Math.max(0, unit.autoAttackCdSec - dt);
   unit.postAttackSlowSec = Math.max(0, unit.postAttackSlowSec - dt);
   unit.portalCdSec = Math.max(0, unit.portalCdSec - dt);

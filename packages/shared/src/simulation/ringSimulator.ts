@@ -3,7 +3,9 @@ import { ArcaneArtId } from '../data/arcaneArts';
 import { ARENAS, ArenaId, getArenaForRound } from '../data/arenas';
 import { JOBS } from '../data/jobs';
 import { computeUnitStats } from '../domain/statCalculator';
-import { createStatusState, tickStatuses } from '../domain/statusEffects';
+import { canCast, createStatusState, tickStatuses } from '../domain/statusEffects';
+import { flareSpecFor } from '../data/flare';
+import { VISION_RULES } from './vision';
 import { createEntityStore } from '../domain/ringEntities';
 import { createRng } from '../domain/rng';
 import {
@@ -23,7 +25,7 @@ import { updateAutoAttack, updateProjectiles } from './autoAttackSystem';
 import { tickTimers } from './damage';
 import { startDash, tickDashCharges, updateMovement } from './movementSystem';
 import { checkRingEnd, forfeitRing, updateHazards } from './ringHazardSystem';
-import { emitHook, HookListener, SimContext } from './simContext';
+import { emitHook, HookListener, nextId, SimContext } from './simContext';
 import { createArtListener, handleCast, handleSkillTimer, onSkillProjectileHit, takeDueTimers, updateAreas, updateCasting, updateSkillMove } from './skillSystem';
 import { createRebirthListener, handleRebirthTimer, onRebirthProjectileEnd, updateRebirthEntities } from './rebirthMechanics';
 import { createBasePassiveListener } from './jobPassives';
@@ -65,6 +67,29 @@ export interface CreateRingOptions {
 export type CastHandler = (ctx: SimContext, unit: RingUnitState, action: Extract<RingAction, { kind: 'CAST' }>) => void;
 export type TimerHandler = (ctx: SimContext, timer: RingState['timers'][number]) => boolean;
 
+/** 공용 스킬 조명탄: 사거리 · 결계 안으로 당긴 지점을 잠시 밝힌다 (직업 계열별 사거리 · 반경 · 쿨타임) */
+function throwFlare(ctx: SimContext, unit: RingUnitState, aimX: number, aimY: number): void {
+  if ((unit.cooldowns.FLARE ?? 0) > 0 || !canCast(unit.status)) return;
+  const spec = flareSpecFor(unit.jobId);
+  let dx = aimX - unit.x;
+  let dy = aimY - unit.y;
+  const d = Math.hypot(dx, dy);
+  if (d > spec.rangePx) {
+    dx *= spec.rangePx / d;
+    dy *= spec.rangePx / d;
+  }
+  let x = unit.x + dx;
+  let y = unit.y + dy;
+  const r = Math.hypot(x, y);
+  if (r > ctx.arena.radiusPx) {
+    x *= ctx.arena.radiusPx / r;
+    y *= ctx.arena.radiusPx / r;
+  }
+  (ctx.state.flares ??= []).push({ id: nextId(ctx), ownerSlot: unit.slotId, x, y, radiusPx: spec.radiusPx, remainingSec: spec.durationSec });
+  unit.cooldowns.FLARE = spec.cooldownSec;
+  ctx.state.events.push({ type: 'FLARE', slot: unit.slotId, x: Math.round(x), y: Math.round(y) });
+}
+
 function createUnit(p: RingParticipant, round: number, spawn: { x: number; y: number }): RingUnitState {
   const totals = collectAugments(p);
   const stats = computeUnitStats(JOBS[p.jobId].baseStats, round, totals.mods);
@@ -73,7 +98,7 @@ function createUnit(p: RingParticipant, round: number, spawn: { x: number; y: nu
     x: spawn.x, y: spawn.y, facingRad: Math.atan2(-spawn.y, -spawn.x), lookRad: Math.atan2(-spawn.y, -spawn.x),
     hp: stats.maxHp, mods: totals.mods, stats,
     shields: [], status: createStatusState(),
-    cooldowns: { Q: 0, E: 0, R: 0, DASH: 0, ART: 0 },
+    cooldowns: { Q: 0, E: 0, R: 0, DASH: 0, ART: 0, FLARE: 0 },
     dashCharges: 1 + totals.extraDashCharges, maxDashCharges: 1 + totals.extraDashCharges,
     autoAttackCdSec: 0, postAttackSlowSec: 0, postAttackSlowPct: 0,
     windup: null, dash: null, displacement: null, portalCdSec: 0,
@@ -101,6 +126,7 @@ export function createRingState(opts: CreateRingOptions): RingState {
     },
     projectiles: [],
     areas: [],
+    flares: [],
     entities: createEntityStore(),
     hazard: { barrierRadiusPx: arena.radiusPx, crystals: [], crystalSpawnIndex: 0 },
     timers: [],
@@ -206,6 +232,7 @@ export class RingSimulator {
       if (!unit?.alive || !actions) continue;
       for (const a of actions) {
         if (a.kind === 'DASH') startDash(ctx, unit, a.dirX, a.dirY);
+        else if (a.kind === 'FLARE') throwFlare(ctx, unit, a.aimX, a.aimY);
         else this.castHandler?.(ctx, unit, a);
       }
     }
@@ -249,8 +276,19 @@ export class RingSimulator {
       if (unit?.alive) emitHook(ctx, (l) => l.onTick?.(ctx, unit, ctx.dt));
     }
 
-    // 7) 환경
+    // 7) 환경 · 조명탄
     updateHazards(ctx);
+    if (s.flares && s.flares.length > 0) {
+      for (const f of s.flares) f.remainingSec -= ctx.dt;
+      s.flares = s.flares.filter((f) => f.remainingSec > 0);
+    }
+
+    // 평타 · 스킬을 쓴 유닛은 잠깐 상대에게 드러난다 (안개 속에서 쏘고 숨을 수 없게)
+    for (const e of s.events) {
+      if (e.type !== 'AUTO_FIRE' && e.type !== 'CAST') continue;
+      const u = s.units[e.slot];
+      if (u) u.revealUntilSec = now + VISION_RULES.ATTACK_REVEAL_SEC;
+    }
 
     // 8) 종료
     s.tick++;

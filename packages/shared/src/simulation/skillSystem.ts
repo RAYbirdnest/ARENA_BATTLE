@@ -1,5 +1,4 @@
 import { SIM } from '../data/constants';
-import { canSeeUnit } from './vision';
 import { ARCANE_ARTS } from '../data/arcaneArts';
 import { ENGRAVINGS } from '../data/engravings';
 import { getJobSkills, SkillDef, SkillSlot } from '../data/skills';
@@ -45,14 +44,8 @@ export function handleCast(ctx: SimContext, unit: RingUnitState, action: CastAct
   if (!unit.alive || unit.dash || unit.displacement || unit.windup?.kind === 'CAST') return;
   if (!canCast(unit.status)) return;
 
-  let { aimX, aimY } = action;
-  const opp = opponentOf(ctx, unit.slotId);
-  // 모바일 자동 조준: 보이는 적에게만 (안개 속 적을 자동으로 맞히지 않게)
-  if (action.quickTap && opp?.alive
-      && canSeeUnit(ctx.arena, { x: unit.x, y: unit.y, lookRad: unit.lookRad ?? unit.facingRad }, opp.x, opp.y, isStealthed(opp.status), SIM.UNIT_RADIUS_PX)) {
-    aimX = opp.x;
-    aimY = opp.y;
-  }
+  // 스킬은 캐릭터를 자동으로 노리지 않는다 — 보낸 조준 지점 그대로 (직접 조준)
+  const { aimX, aimY } = action;
 
   if (action.slot === 'ART') {
     castArt(ctx, unit, aimX, aimY);
@@ -77,7 +70,7 @@ export function handleCast(ctx: SimContext, unit: RingUnitState, action: CastAct
   if (skill.castTimeSec > 0 && !recast) {
     unit.windup = {
       kind: 'CAST', remainingSec: skill.castTimeSec, slot: key, aimX, aimY,
-      targetKind: null, targetId: -1, facingAtStartRad: aim.dir, quickTap: action.quickTap,
+      targetKind: null, targetId: -1, facingAtStartRad: aim.dir,
     };
     return;
   }

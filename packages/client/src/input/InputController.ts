@@ -2,9 +2,11 @@
 // 전투 입력 → RingInput (20Hz 전송)
 //
 // PC:     WASD · 방향키 이동, 마우스 조준, Q · E · R 스킬, Space 대쉬, F 고유 비술
-//         스킬 키를 누르고 있으면 범위가 보이고, 떼면 마우스 쪽으로 시전 (Esc · 우클릭: 취소)
+//         G 조명탄(공용). 스킬 키를 누르고 있으면 범위가 보이고, 떼면 마우스 쪽으로 시전 (Esc · 우클릭: 취소)
+//         옵션에서 '누르면 바로'를 고르면 누르는 즉시 마우스 쪽으로 시전
 // 모바일: 왼쪽 조이스틱 이동. 스킬 버튼을 끌면 방향 · 거리를 정해 범위를 보며 조준하고 떼면 시전,
-//         끌지 않고 톡 누르면 보이는 적에게 자동 조준(quickTap), 위쪽 ✕로 끌어다 놓으면 취소
+//         끌지 않고 톡 누르면 캐릭터가 바라보는(이동하는) 방향으로 시전, 위쪽 ✕로 끌어다 놓으면 취소
+// 스킬은 캐릭터를 자동으로 노리지 않는다 (직접 조준).
 //
 // 월드 좌표 변환 · 내 위치 · 적 위치는 ArenaScene이 setWorldBridge로 알려 준다.
 // =============================================================================
@@ -14,21 +16,22 @@ import { RingAction } from '@augmentia/shared/domain/ringState';
 import { IMatchTransport } from '@augmentia/shared/protocol/transport';
 import { JobId } from '@augmentia/shared/data/constants';
 import { ArcaneArtId } from '@augmentia/shared/data/arcaneArts';
-import { CastSlot, Indicator, indicatorFor, indicatorReach } from '../engine/skillIndicators';
+import { AimSlot, Indicator, indicatorFor, indicatorReach } from '../engine/skillIndicators';
+import { settings } from '../settings';
 
-const isCastSlot = (v: string | undefined): v is CastSlot => v === 'Q' || v === 'E' || v === 'R' || v === 'ART';
+const isAimSlot = (v: string | undefined): v is AimSlot => v === 'Q' || v === 'E' || v === 'R' || v === 'ART' || v === 'FLARE';
 /** 모바일: 이만큼(px) 안에서 떼면 톡 누른 것(자동 조준) */
 const TOUCH_DEAD_PX = 16;
 /** 모바일: 이만큼 끌면 사거리 끝 */
 const TOUCH_FULL_DRAG_PX = 100;
 
 type Aiming =
-  | { slot: CastSlot; source: 'key'; code: string }
-  | { slot: CastSlot; source: 'touch'; pointerId: number; ox: number; oy: number; dx: number; dy: number; overCancel: boolean };
+  | { slot: AimSlot; source: 'key'; code: string }
+  | { slot: AimSlot; source: 'touch'; pointerId: number; ox: number; oy: number; dx: number; dy: number; overCancel: boolean };
 
 /** 화면에 그릴 조준 미리보기 */
 export interface AimPreview {
-  slot: CastSlot;
+  slot: AimSlot;
   indicator: Indicator;
   /** 조준 지점 (월드) */
   point: { x: number; y: number };
@@ -45,7 +48,7 @@ export interface WorldBridge {
   enemyPosition(): { x: number; y: number } | null;
 }
 
-const KEY_TO_CAST: Record<string, CastSlot> = { KeyQ: 'Q', KeyE: 'E', KeyR: 'R', KeyF: 'ART' };
+const KEY_TO_CAST: Record<string, AimSlot> = { KeyQ: 'Q', KeyE: 'E', KeyR: 'R', KeyF: 'ART', KeyG: 'FLARE' };
 const MOVE_KEYS: Record<string, [number, number]> = {
   KeyW: [0, -1], ArrowUp: [0, -1],
   KeyS: [0, 1], ArrowDown: [0, 1],
@@ -98,7 +101,7 @@ export class InputController {
     const a = this.aiming;
     if (!a || !this.enabled) return null;
     const indicator = indicatorFor(this.jobId, this.artId, a.slot);
-    if (a.source === 'key') return { slot: a.slot, indicator, point: this.aimPoint(false), quick: false, cancelling: false };
+    if (a.source === 'key') return { slot: a.slot, indicator, point: this.skillAimPoint(), quick: false, cancelling: false };
     const quick = Math.hypot(a.dx, a.dy) < TOUCH_DEAD_PX;
     return { slot: a.slot, indicator, point: quick ? this.quickPoint(indicator) : this.dragPoint(a, indicator), quick, cancelling: a.overCancel };
   }
@@ -146,8 +149,12 @@ export class InputController {
       if (e.repeat) return;
       const cast = KEY_TO_CAST[e.code];
       if (cast) {
-        // 누르고 있는 동안 범위 표시 (다른 스킬 키를 누르면 그 스킬로 바뀜)
-        this.aiming = { slot: cast, source: 'key', code: e.code };
+        if (settings.get().castMode === 'press') {
+          this.queueAim(cast, this.skillAimPoint()); // 누르면 바로 시전
+        } else {
+          // 누르고 있는 동안 범위 표시 (다른 스킬 키를 누르면 그 스킬로 바뀜)
+          this.aiming = { slot: cast, source: 'key', code: e.code };
+        }
         e.preventDefault();
       } else if (e.code === 'Space') {
         this.queueDash();
@@ -161,7 +168,7 @@ export class InputController {
       const a = this.aiming;
       if (a?.source === 'key' && a.code === e.code) {
         this.aiming = null;
-        if (this.enabled) this.queueCast(a.slot, false);
+        if (this.enabled) this.queueAim(a.slot, this.skillAimPoint());
       }
     });
     this.on(window, 'blur', () => {
@@ -238,7 +245,7 @@ export class InputController {
           this.queueDash();
           return;
         }
-        if (!isCastSlot(slot)) return;
+        if (!isAimSlot(slot)) return;
         const r = btn.getBoundingClientRect();
         this.aiming = { slot, source: 'touch', pointerId: e.pointerId, ox: r.left + r.width / 2, oy: r.top + r.height / 2, dx: 0, dy: 0, overCancel: false };
         try {
@@ -264,12 +271,9 @@ export class InputController {
         if (a?.source !== 'touch' || a.pointerId !== e.pointerId) return;
         this.cancelAim();
         if (!this.enabled || a.overCancel) return;
-        if (Math.hypot(a.dx, a.dy) < TOUCH_DEAD_PX) {
-          this.queueCast(a.slot, true); // 톡: 자동 조준
-          return;
-        }
-        const p = this.dragPoint(a, indicatorFor(this.jobId, this.artId, a.slot));
-        this.pending.push({ kind: 'CAST', slot: a.slot, aimX: Math.round(p.x), aimY: Math.round(p.y), quickTap: false });
+        const ind = indicatorFor(this.jobId, this.artId, a.slot);
+        // 톡: 바라보는 방향으로 · 끌기: 끈 방향 · 거리로
+        this.queueAim(a.slot, Math.hypot(a.dx, a.dy) < TOUCH_DEAD_PX ? this.quickPoint(ind) : this.dragPoint(a, ind));
       });
       this.on(btn, 'pointercancel', (e) => {
         const a = this.aiming;
@@ -292,10 +296,8 @@ export class InputController {
     return { x: me.x + (a.dx / len) * reach * frac, y: me.y + (a.dy / len) * reach * frac };
   }
 
-  /** 모바일 톡 누르기의 미리보기 지점: 보이는 적, 없으면 이동 방향 */
+  /** 모바일 톡 누르기: 캐릭터가 이동하는(바라보는) 방향으로 (적을 자동으로 노리지 않음) */
   private quickPoint(ind: Indicator): { x: number; y: number } {
-    const enemy = this.bridge?.enemyPosition() ?? null;
-    if (enemy) return enemy;
     const me = this.bridge?.myPosition() ?? { x: 0, y: 0 };
     const reach = indicatorReach(ind) || 120;
     return { x: me.x + this.lastMoveDir.x * reach, y: me.y + this.lastMoveDir.y * reach };
@@ -316,11 +318,13 @@ export class InputController {
     return { x, y };
   }
 
-  /** 조준 지점: 마우스 → 월드, 없으면(모바일) 적 위치 → 이동 방향 앞 */
-  private aimPoint(preferEnemy: boolean): { x: number; y: number } {
+  /**
+   * 바라보는 지점 (서버로 보내는 조준 = 시야 방향): 마우스 → 월드.
+   * 마우스가 없으면(모바일) 보이는 적 쪽을 바라보고, 없으면 이동 방향 — 시야만 따라가고 스킬 조준에는 쓰지 않는다.
+   */
+  private aimPoint(): { x: number; y: number } {
     const me = this.bridge?.myPosition() ?? { x: 0, y: 0 };
     const enemy = this.bridge?.enemyPosition() ?? null;
-    if (preferEnemy && enemy) return enemy;
     if (this.pointer && this.bridge) {
       const w = this.bridge.clientToWorld(this.pointer.clientX, this.pointer.clientY);
       if (w) return w;
@@ -329,9 +333,20 @@ export class InputController {
     return { x: me.x + this.lastMoveDir.x * 120, y: me.y + this.lastMoveDir.y * 120 };
   }
 
-  private queueCast(slot: CastSlot, touch: boolean): void {
-    const aim = this.aimPoint(touch);
-    this.pending.push({ kind: 'CAST', slot, aimX: Math.round(aim.x), aimY: Math.round(aim.y), quickTap: touch });
+  /** 스킬 조준 지점: 마우스, 없으면 이동 방향 앞 (적 위치는 쓰지 않음) */
+  private skillAimPoint(): { x: number; y: number } {
+    if (this.pointer && this.bridge) {
+      const w = this.bridge.clientToWorld(this.pointer.clientX, this.pointer.clientY);
+      if (w) return w;
+    }
+    const me = this.bridge?.myPosition() ?? { x: 0, y: 0 };
+    return { x: me.x + this.lastMoveDir.x * 120, y: me.y + this.lastMoveDir.y * 120 };
+  }
+
+  private queueAim(slot: AimSlot, p: { x: number; y: number }): void {
+    const aimX = Math.round(p.x);
+    const aimY = Math.round(p.y);
+    this.pending.push(slot === 'FLARE' ? { kind: 'FLARE', aimX, aimY } : { kind: 'CAST', slot, aimX, aimY });
   }
 
   private queueDash(): void {
@@ -339,9 +354,9 @@ export class InputController {
     let dx = mv.x;
     let dy = mv.y;
     if (Math.hypot(dx, dy) < 0.1) {
-      // 서 있으면 조준 방향으로
+      // 서 있으면 마우스(모바일은 마지막 이동) 방향으로 — 적을 자동으로 향하지 않음
       const me = this.bridge?.myPosition();
-      const aim = this.aimPoint(false);
+      const aim = this.skillAimPoint();
       if (me) { dx = aim.x - me.x; dy = aim.y - me.y; }
     }
     const len = Math.hypot(dx, dy) || 1;
@@ -351,7 +366,7 @@ export class InputController {
   private flush(): void {
     if (!this.enabled) return;
     const mv = this.moveVector();
-    const aim = this.aimPoint(false);
+    const aim = this.aimPoint();
     this.transport.sendInput({
       seq: ++this.seq,
       moveX: mv.x,

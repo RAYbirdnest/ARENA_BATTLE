@@ -3,6 +3,7 @@ import { JOBS } from '@augmentia/shared/data/jobs';
 import { getJobSkills, SkillSlot } from '@augmentia/shared/data/skills';
 import { ARCANE_ARTS, ArcaneArtId } from '@augmentia/shared/data/arcaneArts';
 import { RELICS } from '@augmentia/shared/data/relics';
+import { flareSpecFor, isMeleeJob } from '@augmentia/shared/data/flare';
 import type { TipContent } from './Tooltip';
 
 // 스킬 · 비술 · 대쉬 · 무구 툴팁 내용 (shared 데이터에서 바로 만든다)
@@ -35,6 +36,17 @@ export function dashTip(jobId: JobId): TipContent {
     meta: `SPACE · 쿨타임 ${sec(d.cooldownSec)}`,
     body: `${d.distancePx}px 빠르게 물러나고 ${sec(d.invulnSec)} 동안 피해를 받지 않아요.`
       + (d.resetsAutoAttack ? ' 쓰고 나면 평타가 바로 준비돼요.' : ''),
+  };
+}
+
+export function flareTip(jobId: JobId): TipContent {
+  const f = flareSpecFor(jobId);
+  return {
+    title: '조명탄',
+    meta: `G · 공용 · 쿨타임 ${sec(f.cooldownSec)}`,
+    body: `최대 ${f.rangePx}px까지 던져 반경 ${f.radiusPx}px를 ${sec(f.durationSec)} 동안 밝혀요. `
+      + '그 안의 적은 안개 · 석주 · 수풀 · 은신과 상관없이 보여요. '
+      + (isMeleeJob(jobId) ? '근접 직업은 가까이 넓게 밝히고 쿨타임이 길어요.' : '원거리 직업은 멀리 좁게 밝히고 자주 쓸 수 있어요.'),
   };
 }
 

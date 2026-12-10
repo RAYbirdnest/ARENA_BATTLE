@@ -17,7 +17,8 @@ import { STATUS_FLAG } from '@augmentia/shared/domain/statusEffects';
 import { IMatchTransport, MatchEvent, RingAssignment, Unsubscribe } from '@augmentia/shared/protocol/transport';
 import { MatchPublicState } from '@augmentia/shared/simulation/matchDirector';
 import { InputController } from '../input/InputController';
-import { canSeePoint, canSeeUnit, visionPolygon } from '@augmentia/shared/simulation/vision';
+import { canSeePoint, canSeeUnit, RevealZone, Viewer, visionPolygon, visionProfileFor } from '@augmentia/shared/simulation/vision';
+import { cameraTaus, settings, zoomFactor } from '../settings';
 import { hexToInt, JOB_PALETTES } from './rendering/AssetManifest';
 
 export interface ArenaHooks {
@@ -195,7 +196,7 @@ export class ArenaScene extends Phaser.Scene {
     const me = this.curr ? this.unitPos(this.mySlot) : null;
     if (!me) return { x: 0, y: portrait ? (h - usableH) / 2 / (short / fullDiameter) : 0, zoom: short / fullDiameter };
     // 화면 짧은 변에 담을 월드 지름 (필드 전체를 담지 않고 가깝게. 세로 화면은 더 가깝게)
-    const diameter = portrait ? 540 : 640;
+    const diameter = (portrait ? 540 : 640) * zoomFactor(settings.get());
     const zoom = short / diameter;
     const focus = { x: me.x + this.camLook.x, y: me.y + this.camLook.y };
     // 결계 밖이 너무 많이 보이지 않게 중심을 안쪽으로 당김
@@ -217,7 +218,9 @@ export class ArenaScene extends Phaser.Scene {
     const portrait = this.scale.height > this.scale.width;
     const me = this.curr ? this.unitPos(this.mySlot) : null;
     let strength = 0;
-    if (me && this.fogOn) {
+    const opt = settings.get();
+    const taus = cameraTaus(opt);
+    if (me && this.fogOn && opt.cameraLookAhead) {
       if (this.mouseMode && this.pointerWorld) {
         const d = Math.hypot(this.pointerWorld.x - me.x, this.pointerWorld.y - me.y);
         strength = Phaser.Math.Clamp((d - 120) / 280, 0, 1);
@@ -226,11 +229,11 @@ export class ArenaScene extends Phaser.Scene {
       }
     }
     const ahead = (portrait ? 35 : 60) * strength;
-    const k = ease(0.8);
+    const k = ease(taus.look);
     this.camLook.x += (Math.cos(this.lookRad) * ahead - this.camLook.x) * k;
     this.camLook.y += (Math.sin(this.lookRad) * ahead - this.camLook.y) * k;
     const want = this.desiredView();
-    const kp = ease(0.3);
+    const kp = ease(taus.pos);
     const kz = ease(0.6);
     this.camTarget.x += (want.x - this.camTarget.x) * kp;
     this.camTarget.y += (want.y - this.camTarget.y) * kp;
@@ -252,6 +255,7 @@ export class ArenaScene extends Phaser.Scene {
       this.drawBarrier(snap.b);
       this.drawCrystals(snap);
       this.drawAreas(snap, time);
+      this.drawFlares(snap, time);
       this.drawEntities(snap);
       this.drawProjectiles(snap, alpha);
       this.drawUnits(snap, alpha, time);
@@ -372,17 +376,32 @@ export class ArenaScene extends Phaser.Scene {
     if (!cu) return false;
     const u = readCompactUnit(cu);
     if (!this.fogOn) return (u.flags & STATUS_FLAG.STEALTH) === 0;
-    const me = this.unitPos(this.mySlot);
-    if (!me) return false;
-    return canSeeUnit(this.arena, { x: me.x, y: me.y, lookRad: this.lookRad }, u.x, u.y, (u.flags & STATUS_FLAG.STEALTH) !== 0, SIM.UNIT_RADIUS_PX);
+    const v = this.myViewer();
+    if (!v) return false;
+    return canSeeUnit(this.arena, v, { x: u.x, y: u.y, stealthed: (u.flags & STATUS_FLAG.STEALTH) !== 0, revealed: u.revealed },
+      SIM.UNIT_RADIUS_PX, this.myRevealZones());
+  }
+
+  /** 내 시야 (직업 계열별 시야 범위 · 이번 프레임 시선) */
+  private myViewer(): Viewer | null {
+    const cu = this.curr?.u[this.mySlot];
+    if (!cu) return null;
+    const u = readCompactUnit(cu);
+    const job = JOB_BY_CODE[u.jobCode] ?? 'vanguard';
+    return { x: u.x, y: u.y, lookRad: this.lookRad, profile: visionProfileFor(job) };
+  }
+
+  /** 내가 던진 조명탄이 밝힌 구역 */
+  private myRevealZones(): RevealZone[] {
+    return (this.curr?.f ?? []).filter((f) => f[1] === this.mySlot).map((f) => ({ x: f[2] ?? 0, y: f[3] ?? 0, radiusPx: f[4] ?? 0 }));
   }
 
   /** 적의 물체(투사체 · 장판 · 소환수)가 보이는가. 내 것은 항상 보인다 */
   private seesPoint(owner: number, x: number, y: number, pad: number): boolean {
     if (owner === this.mySlot || !this.fogOn) return true;
-    const me = this.unitPos(this.mySlot);
-    if (!me) return true;
-    return canSeePoint(this.arena, me.x, me.y, this.lookRad, x, y, pad);
+    const v = this.myViewer();
+    if (!v) return true;
+    return canSeePoint(this.arena, v, x, y, pad, this.myRevealZones());
   }
 
   /** 내 시선: 마우스면 마우스 쪽, 터치면 보이는 적 → 바라보는 방향 (입력이 서버로 보내는 조준과 같은 규칙) */
@@ -416,7 +435,9 @@ export class ArenaScene extends Phaser.Scene {
       rt.setVisible(false);
       return;
     }
-    const poly = visionPolygon(this.arena, me.x, me.y, this.lookRad);
+    const v = this.myViewer();
+    if (!v) return;
+    const poly = visionPolygon(this.arena, v);
     const g = this.fogShape;
     g.clear();
     g.fillStyle(0xffffff, 1);
@@ -425,6 +446,7 @@ export class ArenaScene extends Phaser.Scene {
     for (let i = 2; i < poly.length; i += 2) g.lineTo(poly[i] ?? 0, poly[i + 1] ?? 0);
     g.closePath();
     g.fillPath();
+    for (const z of this.myRevealZones()) g.fillCircle(z.x, z.y, z.radiusPx);
     rt.setVisible(true);
     rt.clear();
     rt.fill(0x05060a, 0.72);
@@ -607,6 +629,23 @@ export class ArenaScene extends Phaser.Scene {
       } else {
         g.fillStyle(c, 0.2).fillCircle(x, y, radius);
         g.lineStyle(2, c, 0.75).strokeCircle(x, y, radius);
+      }
+    }
+  }
+
+  /** 조명탄: 내 것은 따뜻한 빛, 상대 것은 테두리만 (상대가 어디를 살피는지 알 수 있게) */
+  private drawFlares(snap: CompactRingSnapshot, time: number): void {
+    const g = this.dynG;
+    for (const [, owner = -1, x = 0, y = 0, radius = 0, rem10 = 0] of snap.f ?? []) {
+      const fade = Math.min(1, rem10 / 8);
+      const pulse = 0.85 + 0.15 * Math.sin(time / 120);
+      if (owner === this.mySlot) {
+        g.fillStyle(0xffe08a, 0.1 * fade).fillCircle(x, y, radius);
+        g.lineStyle(2, 0xffd86b, 0.55 * fade).strokeCircle(x, y, radius);
+        g.fillStyle(0xfff3c4, 0.9 * fade * pulse).fillCircle(x, y, 5);
+      } else {
+        g.lineStyle(2, 0xff9f43, 0.4 * fade).strokeCircle(x, y, radius);
+        g.fillStyle(0xff9f43, 0.7 * fade * pulse).fillCircle(x, y, 4);
       }
     }
   }
@@ -802,6 +841,7 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private floatText(slot: number, text: string, color: string, size: number): void {
+    if (!settings.get().showDamageNumbers) return;
     if (!this.isVisible(slot)) return;
     const pos = this.unitPos(slot);
     if (!pos) return;

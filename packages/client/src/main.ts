@@ -2,7 +2,7 @@ import './styles/base.css';
 import './styles/hud.css';
 import Phaser from 'phaser';
 import { ARCANE_ARTS } from '@augmentia/shared/data/arcaneArts';
-import { JobId, SIM } from '@augmentia/shared/data/constants';
+import { COMBAT_RULES, JobId, SIM } from '@augmentia/shared/data/constants';
 import { getJobSkills } from '@augmentia/shared/data/skills';
 import { CompactRingSnapshot, readCompactUnit } from '@augmentia/shared/domain/ringState';
 import { IMatchTransport, MatchEvent } from '@augmentia/shared/protocol/transport';
@@ -17,7 +17,9 @@ import { audioManager } from './audio/AudioManager';
 import { bindAudioToTransport } from './audio/AudioEventBridge';
 import { getServerNowMs } from './net/firebaseClient';
 import { setTip, tooltips } from './ui/Tooltip';
-import { artTip, dashTip, skillTip } from './ui/skillTips';
+import { artTip, dashTip, flareTip, skillTip } from './ui/skillTips';
+import { settings } from './settings';
+import { SettingsPanel } from './ui/SettingsPanel';
 
 const uiMount = document.body;
 const arenaScene = new ArenaScene();
@@ -83,7 +85,7 @@ const standings = new StandingsView(uiMount);
 const fmtCd = (cd10: number) => (cd10 <= 0 ? 'READY' : `${(cd10 / 10).toFixed(1)}s`);
 
 /** 스킬 칸(PC)과 모바일 버튼에 같은 툴팁을 단다. 모바일 버튼은 전투 중엔 누르면 시전이라 툴팁을 끈다 */
-function setSlotTip(key: 'q' | 'e' | 'r' | 'dash' | 'art', mobileSlot: string, tip: Parameters<typeof setTip>[1]): void {
+function setSlotTip(key: 'q' | 'e' | 'r' | 'dash' | 'art' | 'flare', mobileSlot: string, tip: Parameters<typeof setTip>[1]): void {
   setTip(document.getElementById(`sk-${key}`), tip);
   const m = document.querySelector(`[data-skill-slot="${mobileSlot}"]`);
   setTip(m, tip);
@@ -106,6 +108,7 @@ function setSkillNames(jobId: JobId, artId: keyof typeof ARCANE_ARTS): void {
   setSlotTip('e', 'E', skillTip(jobId, 'E'));
   setSlotTip('r', 'R', skillTip(jobId, 'R'));
   setSlotTip('dash', 'DASH', dashTip(jobId));
+  setSlotTip('flare', 'FLARE', flareTip(jobId));
   setArtName(artId);
 }
 
@@ -114,7 +117,7 @@ function updateCombatHud(snap: CompactRingSnapshot, mySlotId: number): void {
   if (!me) return;
   const u = readCompactUnit(me);
   const cds: [string, number][] = [
-    ['q', u.cooldownSec.Q], ['e', u.cooldownSec.E], ['r', u.cooldownSec.R], ['dash', u.dashCharges > 0 ? 0 : u.cooldownSec.DASH], ['art', u.cooldownSec.ART],
+    ['q', u.cooldownSec.Q], ['e', u.cooldownSec.E], ['r', u.cooldownSec.R], ['dash', u.dashCharges > 0 ? 0 : u.cooldownSec.DASH], ['art', u.cooldownSec.ART], ['flare', u.cooldownSec.FLARE],
   ];
   for (const [key, sec] of cds) {
     setTxt(`cd-${key}`, fmtCd(sec * 10));
@@ -126,7 +129,7 @@ function updateCombatHud(snap: CompactRingSnapshot, mySlotId: number): void {
   } else {
     const sec = snap.t / SIM.TICK_RATE;
     const round = lastState ? `R${lastState.round} · ` : '';
-    setTxt('txt-status', `${round}⚔️ ${sec.toFixed(1)}s / 45s`);
+    setTxt('txt-status', `${round}⚔️ ${sec.toFixed(1)}s / ${COMBAT_RULES.ROUND_TIMEOUT_SEC}s`);
   }
 }
 
@@ -182,13 +185,20 @@ function unmountMatch(): void {
   standings.hide();
 }
 
-// 상단 버튼
+// 옵션 (소리 · 툴팁은 바뀌는 즉시 반영, 카메라 · 입력은 매 프레임 읽음)
+const settingsPanel = new SettingsPanel();
 const muteBtn = document.getElementById('btn-mute');
-const syncMute = () => { if (muteBtn) muteBtn.textContent = audioManager.muted ? '🔇' : '🔊'; };
-syncMute();
-muteBtn?.addEventListener('click', () => {
-  audioManager.setMuted(!audioManager.muted);
-  syncMute();
+settings.subscribe((s) => {
+  audioManager.setMuted(s.muted);
+  audioManager.setVolume(s.volume);
+  tooltips.setEnabled(s.showTooltips);
+  if (muteBtn) muteBtn.textContent = s.muted ? '🔇' : '🔊';
+});
+muteBtn?.addEventListener('click', () => settings.set({ muted: !settings.get().muted }));
+document.getElementById('btn-settings')?.addEventListener('click', () => settingsPanel.toggle());
+// 로비의 ⚙️ 옵션 버튼 (로비 화면은 다시 그려지므로 문서 전체에서 받는다)
+document.addEventListener('click', (e) => {
+  if (e.target instanceof Element && e.target.closest('[data-open-settings]')) settingsPanel.open();
 });
 document.getElementById('btn-leave')?.addEventListener('click', () => {
   const tournament = document.body.dataset.matchMode === 'TOURNAMENT';

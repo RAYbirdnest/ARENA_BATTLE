@@ -8,7 +8,7 @@
 // Firebase · Colyseus 통신이 붙어도 UI와 Phaser 씬은 IMatchTransport만 보므로 그대로 쓴다.
 // =============================================================================
 
-import { JobId, MATCH_RULES, SIM } from '@augmentia/shared/data/constants';
+import { COMBAT_RULES, JobId, MATCH_RULES, SIM } from '@augmentia/shared/data/constants';
 import { ArcaneArtId, DEFAULT_ART_IDS } from '@augmentia/shared/data/arcaneArts';
 import { ArenaId } from '@augmentia/shared/data/arenas';
 import { JOB_IDS } from '@augmentia/shared/data/jobs';
@@ -321,7 +321,7 @@ export class LocalBotTransport implements IMatchTransport {
       } else {
         // 봇끼리: 바로 끝까지 계산해서 결과만 보고
         const bots = parts.map((p) => new BotBrain(p.slotId, seed + p.slotId, this.botDifficulty));
-        sim.runToEnd((s) => { for (const b of bots) s.setInput(b.slotId, b.next(s.state)); }, SIM.TICK_RATE * 50);
+        sim.runToEnd((s) => { for (const b of bots) s.setInput(b.slotId, b.next(s.state)); }, SIM.TICK_RATE * (COMBAT_RULES.ROUND_TIMEOUT_SEC + 2));
         const gold: Record<number, number> = {};
         for (const p of parts) gold[p.slotId] = sim.state.units[p.slotId]?.counters.goldEarned ?? 0;
         d.reportRingResult(pr.ringId, sim.state.winnerSlot, gold);

@@ -187,9 +187,11 @@ describe('결계 환경', () => {
     expect(v.counters.goldEarned).toBe(100);
   });
 
-  it('15초 이후 줄어드는 결계 밖에 있으면 고정 피해 + 치유 저주', () => {
+  it('결계가 줄어들기 시작한 뒤 결계 밖에 있으면 고정 피해 + 치유 저주', () => {
     const sim = new RingSimulator({ ringId: 't', round: 1, seed: 3, arenaId: 'sanctuary_courtyard', participants: [p(0, 'vanguard'), p(1, 'arcanist')] });
-    seconds(sim, 25, (s) => {
+    // 축소 구간의 절반쯤: 반지름이 약 절반 → 중심에서 300px는 결계 밖
+    const half = (COMBAT_RULES.BARRIER_SHRINK_START_SEC + COMBAT_RULES.BARRIER_SHRINK_END_SEC) / 2;
+    seconds(sim, half + 2, (s) => {
       for (const slot of [0, 1]) { const u = s.state.units[slot]!; u.x = slot ? 300 : -300; u.y = 0; }
     });
     const u = sim.state.units[0]!;

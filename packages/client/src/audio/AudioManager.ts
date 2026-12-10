@@ -66,6 +66,14 @@ class AudioManager {
   /** 음원 파일을 쓰게 되면 여기서 미리 불러온다 (지금은 합성음이라 할 일 없음) */
   async preloadConfiguredAssets(): Promise<void> {}
 
+  private volume = 0.8;
+
+  /** 효과음 크기 0~1 (옵션 창) */
+  setVolume(v: number): void {
+    this.volume = Math.max(0, Math.min(1, v));
+    if (this.master) this.master.gain.value = this.volume;
+  }
+
   setMuted(on: boolean): void {
     this.muted = on;
     try {
@@ -81,7 +89,7 @@ class AudioManager {
     if (!Ctx) return;
     this.ctx = new Ctx();
     this.master = this.ctx.createGain();
-    this.master.gain.value = 0.8;
+    this.master.gain.value = this.volume;
     this.master.connect(this.ctx.destination);
     const len = Math.floor(this.ctx.sampleRate * 0.3);
     this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);

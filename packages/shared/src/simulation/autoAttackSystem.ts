@@ -2,7 +2,7 @@ import { COMBAT_RULES, SIM } from '../data/constants';
 import { JOBS } from '../data/jobs';
 import { canAttack, canMove, isStealthed } from '../domain/statusEffects';
 import { effectiveMoveSpeed } from './movementSystem';
-import { canSeePoint, canSeeUnit } from './vision';
+import { canSeePoint, revealZonesOf, unitCanSee, viewerOf } from './vision';
 import { ACTION_CODE, RingProjectile, RingUnitState } from '../domain/ringState';
 import { MinionEntity } from '../domain/ringEntities';
 import { breakStealth, dealDamage, hurtMinion, rawDamage, rollCrit } from './damage';
@@ -36,15 +36,13 @@ type AutoTarget =
 export function findAutoTarget(ctx: SimContext, unit: RingUnitState): AutoTarget | null {
   const reach = unit.stats.attackRange + UNIT_R * 2;
   const opp = opponentOf(ctx, unit.slotId);
-  // 보이는 적만 자동으로 노린다 (석주 뒤 · 시야 밖 · 수풀 · 은신)
-  const viewer = { x: unit.x, y: unit.y, lookRad: unit.lookRad ?? unit.facingRad };
-  if (opp?.alive && dist(unit.x, unit.y, opp.x, opp.y) <= reach
-      && canSeeUnit(ctx.arena, viewer, opp.x, opp.y, isStealthed(opp.status), UNIT_R)) {
+  // 보이는 적만 자동으로 노린다 (석주 뒤 · 시야 밖 · 수풀 · 은신. 조명탄 · 공격으로 드러난 적은 보임)
+  if (opp?.alive && dist(unit.x, unit.y, opp.x, opp.y) <= reach && unitCanSee(ctx.arena, ctx.state, unit, opp)) {
     return { kind: 'UNIT', id: opp.slotId, x: opp.x, y: opp.y };
   }
   for (const e of ctx.state.entities.list) {
     if ((e.type === 'SKELETON' || e.type === 'DEATH_KNIGHT') && e.ownerSlot !== unit.slotId && e.hp > 0) {
-      if (dist(unit.x, unit.y, e.x, e.y) <= reach && canSeePoint(ctx.arena, viewer.x, viewer.y, viewer.lookRad, e.x, e.y, UNIT_R)) {
+      if (dist(unit.x, unit.y, e.x, e.y) <= reach && canSeePoint(ctx.arena, viewerOf(unit), e.x, e.y, UNIT_R, revealZonesOf(ctx.state, unit.slotId))) {
         return { kind: 'ENTITY', id: e.id, x: e.x, y: e.y };
       }
     }
@@ -77,7 +75,7 @@ export function updateAutoAttack(ctx: SimContext, unit: RingUnitState): void {
   unit.facingRad = facing;
   unit.windup = {
     kind: 'AUTO', remainingSec: aa.windupSec, slot: null, aimX: target.x, aimY: target.y,
-    targetKind: target.kind, targetId: target.id, facingAtStartRad: facing, quickTap: false,
+    targetKind: target.kind, targetId: target.id, facingAtStartRad: facing,
   };
   unit.autoAttackCdSec = 1 / Math.max(0.1, effectiveAtkSpd(ctx, unit));
   unit.actionCode = ACTION_CODE.AUTO;

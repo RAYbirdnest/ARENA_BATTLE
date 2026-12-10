@@ -7,7 +7,7 @@ import { RingAction, RingInput, RingState, RingUnitState } from '../domain/ringS
 import { chance, createRng, nextFloat, RngState } from '../domain/rng';
 import { dist, normalize } from './geometry';
 import { ARENAS } from '../data/arenas';
-import { canSeeUnit } from './vision';
+import { unitCanSee } from './vision';
 
 // =============================================================================
 // AI 봇 · 영혼 잔상 전투 브레인
@@ -67,7 +67,7 @@ export class BotBrain {
     // 시야: 보이는 상대만 노리고, 놓치면 마지막으로 본 곳으로 가서 그쪽을 바라본다 (사람과 같은 안개 규칙)
     const look = me.lookRad ?? me.facingRad;
     const arena = ARENAS[state.arenaId] ?? ARENAS.sanctuary_courtyard;
-    const visible = opp.alive && canSeeUnit(arena, { x: me.x, y: me.y, lookRad: look }, opp.x, opp.y, isStealthed(opp.status), SIM.UNIT_RADIUS_PX);
+    const visible = opp.alive && unitCanSee(arena, state, me, opp);
     if (visible) this.lastSeen = { x: opp.x, y: opp.y, tick: state.tick };
     else if (this.lastSeen && dist(me.x, me.y, this.lastSeen.x, this.lastSeen.y) < 40) this.lastSeen = null; // 가 봤는데 없음
     const memory = this.lastSeen && state.tick - this.lastSeen.tick < SIM.TICK_RATE * MEMORY_SEC ? this.lastSeen : null;
@@ -130,7 +130,7 @@ export class BotBrain {
         if (me.cooldowns[slot] > 0) continue;
         const range = s.aim === 'SELF' ? (s.delivery.kind === 'CIRCLE' ? s.delivery.radiusPx : 160) : s.rangePx;
         if (d <= range + 20 && chance(this.rng, p.skillChance)) {
-          actions.push({ kind: 'CAST', slot, aimX, aimY, quickTap: false });
+          actions.push({ kind: 'CAST', slot, aimX, aimY });
           break;
         }
       }
@@ -144,7 +144,12 @@ export class BotBrain {
       const point = art.effect.kind === 'TELEPORT' || art.effect.kind === 'REWIND'
         ? { x: me.x + away.x * 200, y: me.y + away.y * 200 }
         : { x: aimX, y: aimY };
-      actions.push({ kind: 'CAST', slot: 'ART', aimX: point.x, aimY: point.y, quickTap: false });
+      actions.push({ kind: 'CAST', slot: 'ART', aimX: point.x, aimY: point.y });
+    }
+
+    // 조명탄: 상대를 놓쳤으면 마지막으로 본 곳을 밝힌다
+    if (!visible && memory && (me.cooldowns.FLARE ?? 0) <= 0 && actions.length === 0 && chance(this.rng, 0.5)) {
+      actions.push({ kind: 'FLARE', aimX: memory.x, aimY: memory.y });
     }
 
     // 대쉬

@@ -21,7 +21,7 @@ function unit(slotId: number, x: number): RingUnitState {
     slotId, jobId: 'vanguard', artId: 'blink', isBot: false, alive: true,
     x, y: 0.4, facingRad: Math.PI / 2, hp: 1000.6, mods, stats,
     shields: [{ amount: 50, remainingSec: 2, sourceId: 'test' }], status: createStatusState(),
-    cooldowns: { Q: 3.14, E: 0, R: 12.06, DASH: 0.04, ART: 7 }, dashCharges: 1, maxDashCharges: 1,
+    cooldowns: { Q: 3.14, E: 0, R: 12.06, DASH: 0.04, ART: 7, FLARE: 0 }, dashCharges: 1, maxDashCharges: 1,
     autoAttackCdSec: 0, postAttackSlowSec: 0, postAttackSlowPct: 0, windup: null, dash: null, displacement: null,
     portalCdSec: 0, actionCode: 2, actionSeq: 5, lastInputSeq: 0, input: createIdleInput(),
     damageDealt: 0, damageTaken: 0, counters: {},

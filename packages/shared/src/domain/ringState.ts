@@ -24,15 +24,17 @@ export const JOB_CODE: Record<JobId, number> = {
   shadowblade: 6,
 };
 
-export type CooldownKey = SkillSlot | 'DASH' | 'ART';
+export type CooldownKey = SkillSlot | 'DASH' | 'ART' | 'FLARE';
 export const COOLDOWN_KEYS: readonly CooldownKey[] = ['Q', 'E', 'R', 'DASH', 'ART'];
 
 // ---------------------------------------------------------------- 입력
 
 /** 한 번 누르는 행동 (12Hz 동기화에서도 빠지지 않게 seq로 중복 제거) */
 export type RingAction =
-  | { kind: 'CAST'; slot: SkillSlot | 'ART'; aimX: number; aimY: number; quickTap: boolean }
-  | { kind: 'DASH'; dirX: number; dirY: number };
+  | { kind: 'CAST'; slot: SkillSlot | 'ART'; aimX: number; aimY: number }
+  | { kind: 'DASH'; dirX: number; dirY: number }
+  /** 공용 스킬 조명탄: 조준 지점(사거리 안으로 당김)을 잠시 밝힌다 */
+  | { kind: 'FLARE'; aimX: number; aimY: number };
 
 export interface RingInput {
   /** 플레이어가 보낸 입력 순번 (같은 seq는 한 번만 처리) */
@@ -91,8 +93,6 @@ export interface WindupState {
   targetId: number;
   /** 근접 평타 선딜 시작 때 바라본 각도 (부채꼴 판정 기준) */
   facingAtStartRad: number;
-  /** 모바일 짧은 탭: 시전 순간 적 방향으로 초기 각도만 보정 */
-  quickTap: boolean;
 }
 
 /** 넉백 · 끌어당김 · 바람길 등 강제 이동 */
@@ -116,6 +116,8 @@ export interface RingUnitState {
   facingRad: number;
   /** 바라보는(조준) 방향 — 시야 부채꼴의 중심. 입력의 조준 지점으로 매 틱 갱신 (없으면 facingRad) */
   lookRad?: number;
+  /** 이 시각(초)까지 상대에게 드러남 — 평타 · 스킬을 쓰면 잠깐 */
+  revealUntilSec?: number;
   hp: number;
   /** 각인 · 무구 · 스크롤 합산 보정 (라운드 시작 시 고정) */
   mods: StatModifiers;
@@ -261,6 +263,7 @@ export interface HazardState {
 export type RingEvent =
   | { type: 'AUTO_FIRE'; slot: number }
   | { type: 'CAST'; slot: number; key: SkillSlot | 'ART' }
+  | { type: 'FLARE'; slot: number; x: number; y: number }
   | { type: 'DASH'; slot: number }
   | { type: 'HIT'; sourceSlot: number; targetSlot: number; amount: number; isCrit: boolean; damageType: DamageType }
   | { type: 'HEAL'; slot: number; amount: number }
@@ -275,6 +278,15 @@ export type RingEndReason = 'KO' | 'TIMEOUT_HP' | 'TIMEOUT_DAMAGE' | 'TIMEOUT_DR
 
 // ---------------------------------------------------------------- 링 전체
 
+export interface RingFlare {
+  id: number;
+  ownerSlot: number;
+  x: number;
+  y: number;
+  radiusPx: number;
+  remainingSec: number;
+}
+
 export interface RingState {
   ringId: string;
   round: number;
@@ -285,6 +297,8 @@ export interface RingState {
   units: Record<number, RingUnitState>;
   projectiles: RingProjectile[];
   areas: RingArea[];
+  /** 조명탄 (밝힌 구역) */
+  flares?: RingFlare[];
   entities: RingEntityStore;
   hazard: HazardState;
   timers: RingTimer[];
@@ -329,6 +343,10 @@ export const CU = {
   CD_DASH: 13,
   CD_ART: 14,
   DASH_CHARGES: 15,
+  /** 조명탄 쿨타임 ×10 */
+  CD_FLARE: 16,
+  /** 1이면 평타 · 스킬을 써서 상대에게 드러난 상태 */
+  REVEALED: 17,
 } as const;
 
 export type CompactUnit = number[];
@@ -352,6 +370,8 @@ export interface CompactRingSnapshot {
   z: number[][];
   /** 마나의 샘 [id, x, y, hitsLeft] */
   c: number[][];
+  /** 조명탄 [id, ownerSlot, x, y, radius, remaining×10] (없으면 생략) */
+  f?: number[][];
 }
 
 const ten = (v: number) => Math.max(0, Math.round(v * 10));
@@ -365,7 +385,7 @@ export function visualCodeOf(sourceId: string, ownerJob: JobId): number {
   return 100 + h;
 }
 
-export function encodeUnit(u: RingUnitState): CompactUnit {
+export function encodeUnit(u: RingUnitState, nowSec = 0): CompactUnit {
   return [
     JOB_CODE[u.jobId],
     Math.round(u.x),
@@ -383,6 +403,8 @@ export function encodeUnit(u: RingUnitState): CompactUnit {
     ten(u.cooldowns.DASH),
     ten(u.cooldowns.ART),
     u.dashCharges,
+    ten(u.cooldowns.FLARE ?? 0),
+    (u.revealUntilSec ?? 0) > nowSec ? 1 : 0,
   ];
 }
 
@@ -391,7 +413,7 @@ export function encodeCompactSnapshot(state: RingState, entities: RingEntityStor
   const u: Record<number, CompactUnit> = {};
   for (const slot of state.slots) {
     const unit = state.units[slot];
-    if (unit) u[slot] = encodeUnit(unit);
+    if (unit) u[slot] = encodeUnit(unit, state.tick / SIM.TICK_RATE);
   }
   const jobOf = (slot: number): JobId => state.units[slot]?.jobId ?? 'vanguard';
   return {
@@ -409,6 +431,9 @@ export function encodeCompactSnapshot(state: RingState, entities: RingEntityStor
     ]),
     z: encodeEntities(entities),
     c: state.hazard.crystals.map((c) => [c.id, Math.round(c.x), Math.round(c.y), c.hitsLeft]),
+    ...(state.flares && state.flares.length > 0
+      ? { f: state.flares.map((f) => [f.id, f.ownerSlot, Math.round(f.x), Math.round(f.y), Math.round(f.radiusPx), ten(f.remainingSec)]) }
+      : {}),
   };
 }
 
@@ -432,7 +457,9 @@ export function readCompactUnit(cu: readonly number[] | undefined) {
       R: at(CU.CD_R) / 10,
       DASH: at(CU.CD_DASH) / 10,
       ART: at(CU.CD_ART) / 10,
+      FLARE: at(CU.CD_FLARE) / 10,
     },
     dashCharges: at(CU.DASH_CHARGES),
+    revealed: at(CU.REVEALED) === 1,
   };
 }

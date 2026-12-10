@@ -40,6 +40,13 @@ class TooltipLayer {
   private current: HTMLElement | null = null;
   private hideTimer = 0;
   private combat = false;
+  private enabled = true;
+
+  /** 옵션에서 툴팁을 끄면 띄우지 않는다 */
+  setEnabled(on: boolean): void {
+    this.enabled = on;
+    if (!on) this.hide();
+  }
 
   install(): void {
     if (this.box) return;
@@ -88,7 +95,7 @@ class TooltipLayer {
 
   private show(el: HTMLElement, autoHideMs: number): void {
     const box = this.box;
-    if (!box) return;
+    if (!box || !this.enabled) return;
     this.current = el;
     (box.querySelector('.tip-title') as HTMLElement).textContent = el.dataset.tipTitle ?? '';
     const meta = box.querySelector('.tip-meta') as HTMLElement;

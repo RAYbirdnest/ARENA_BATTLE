@@ -140,6 +140,7 @@ export class LobbyView {
             <span class="lb-rebirth-badge">${p.progression.rebirthCount}차 환생</span>
             <strong class="lb-nickname">${p.nickname}</strong>
             <button id="lb-edit-name" class="lb-mini-btn">이름 변경</button>
+            <button class="lb-mini-btn" data-open-settings title="소리 · 카메라 · 조작 옵션">⚙️ 옵션</button>
           </div>
           <div class="lb-soul-bar-wrap">
             <span>영혼 Lv.${p.progression.soulLevel}/${PROGRESSION_RULES.MAX_SOUL_LEVEL}</span>

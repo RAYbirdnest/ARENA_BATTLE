@@ -1,6 +1,7 @@
 import { JobId } from '@augmentia/shared/data/constants';
 import { getJobSkills, SkillSlot } from '@augmentia/shared/data/skills';
 import { ARCANE_ARTS, ArcaneArtId } from '@augmentia/shared/data/arcaneArts';
+import { flareSpecFor } from '@augmentia/shared/data/flare';
 
 // =============================================================================
 // 스킬 범위 표시 모양 — shared 스킬 데이터(조준 방식 · 전달 형태 · 사거리)에서 만든다
@@ -10,6 +11,8 @@ import { ARCANE_ARTS, ArcaneArtId } from '@augmentia/shared/data/arcaneArts';
 // =============================================================================
 
 export type CastSlot = SkillSlot | 'ART';
+/** 조준해서 쓰는 모든 칸 (스킬 · 비술 · 조명탄) */
+export type AimSlot = CastSlot | 'FLARE';
 
 export type Indicator =
   | { kind: 'LINE'; length: number; width: number }
@@ -46,7 +49,11 @@ export function artIndicator(artId: ArcaneArtId): Indicator {
   }
 }
 
-export function indicatorFor(jobId: JobId, artId: ArcaneArtId, slot: CastSlot): Indicator {
+export function indicatorFor(jobId: JobId, artId: ArcaneArtId, slot: AimSlot): Indicator {
+  if (slot === 'FLARE') {
+    const f = flareSpecFor(jobId);
+    return { kind: 'POINT', range: f.rangePx, radius: f.radiusPx };
+  }
   return slot === 'ART' ? artIndicator(artId) : skillIndicator(jobId, slot);
 }
 
