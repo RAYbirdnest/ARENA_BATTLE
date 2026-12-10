@@ -52,6 +52,32 @@ export const COSMETICS: Record<string, CosmeticItemDef> = {
   emblem_necromancer:    { id: 'emblem_necromancer',    slot: 'emblem', jobId: 'necromancer', name: '성광 해골 문장',  sourceLabel: '강령술사 숙련 Lv.10' },
   emblem_shadowblade:    { id: 'emblem_shadowblade',    slot: 'emblem', jobId: 'shadowblade', name: '성광 단검 문장',  sourceLabel: '그림자 암살자 숙련 Lv.10' },
 
+  // 시즌 보상 칭호 (최고 티어 기준, ranking.ts)
+  title_season_gold:     { id: 'title_season_gold',     slot: 'title',  name: '황금 결계사',     sourceLabel: '시즌 골드 달성' },
+  title_season_platinum: { id: 'title_season_platinum', slot: 'title',  name: '백금 결계사',     sourceLabel: '시즌 플래티넘 달성' },
+  title_season_diamond:  { id: 'title_season_diamond',  slot: 'title',  name: '금강 결계사',     sourceLabel: '시즌 다이아 달성' },
+  title_season_master:   { id: 'title_season_master',   slot: 'title',  name: '결계의 지배자',   sourceLabel: '시즌 마스터 달성' },
+
+  // 업적 보상 칭호 (achievements.ts)
+  title_ach_veteran:     { id: 'title_ach_veteran',     slot: 'title',  name: '백전노장',        sourceLabel: '업적: 매치 200판' },
+  title_ach_champion:    { id: 'title_ach_champion',    slot: 'title',  name: '무패의 전설',     sourceLabel: '업적: 1위 50회' },
+  title_ach_reborn:      { id: 'title_ach_reborn',      slot: 'title',  name: '윤회를 끊은 자',  sourceLabel: '업적: 영혼 환생 5회' },
+  title_ach_allrounder:  { id: 'title_ach_allrounder',  slot: 'title',  name: '만능 투사',       sourceLabel: '업적: 6직업 숙련 Lv.5' },
+
+  // 상점 (영혼석 구매, shop.ts) — ID 접두사가 가격 등급: shop_c_ 300 · shop_r_ 600 · shop_e_ 1200
+  shop_c_cloak_ash:      { id: 'shop_c_cloak_ash',      slot: 'cloak',  name: '잿빛 여행자 망토', sourceLabel: '상점' },
+  shop_c_cloak_moss:     { id: 'shop_c_cloak_moss',     slot: 'cloak',  name: '이끼 수풀 망토',   sourceLabel: '상점' },
+  shop_c_title_rookie:   { id: 'shop_c_title_rookie',   slot: 'title',  name: '겁 없는 신참',     sourceLabel: '상점' },
+  shop_c_title_lucky:    { id: 'shop_c_title_lucky',    slot: 'title',  name: '운명석의 총아',    sourceLabel: '상점' },
+  shop_r_cloak_ember:    { id: 'shop_r_cloak_ember',    slot: 'cloak',  name: '잔불 망토',        sourceLabel: '상점' },
+  shop_r_cloak_tide:     { id: 'shop_r_cloak_tide',     slot: 'cloak',  name: '밀물 망토',        sourceLabel: '상점' },
+  shop_r_title_duelist:  { id: 'shop_r_title_duelist',  slot: 'title',  name: '결투의 미학',      sourceLabel: '상점' },
+  shop_r_emblem_rune:    { id: 'shop_r_emblem_rune',    slot: 'emblem', name: '고대 룬 문장',     sourceLabel: '상점' },
+  shop_e_cloak_aurora:   { id: 'shop_e_cloak_aurora',   slot: 'cloak',  name: '오로라 망토',      sourceLabel: '상점' },
+  shop_e_cloak_void:     { id: 'shop_e_cloak_void',     slot: 'cloak',  name: '공허의 장막',      sourceLabel: '상점' },
+  shop_e_emblem_phoenix: { id: 'shop_e_emblem_phoenix', slot: 'emblem', name: '불사조 문장',      sourceLabel: '상점' },
+  shop_e_title_starlit:  { id: 'shop_e_title_starlit',  slot: 'title',  name: '별을 걷는 자',     sourceLabel: '상점' },
+
   // 환생 오라 (영혼 환생 차수 해금)
   aura_silver:           { id: 'aura_silver',           slot: 'aura',   name: '은빛 환생 오라', sourceLabel: '1차 환생 달성' },
   aura_gold:             { id: 'aura_gold',             slot: 'aura',   name: '황금 환생 오라', sourceLabel: '3차 환생 달성' },

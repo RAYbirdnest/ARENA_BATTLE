@@ -18,6 +18,7 @@ import {
 import { ARCANE_ARTS, ArcaneArtId } from '@augmentia/shared/data/arcaneArts';
 import { ENGRAVINGS, ENGRAVING_UNLOCK_COST } from '@augmentia/shared/data/engravings';
 import { getJobMasteryMilestones } from '@augmentia/shared/data/cosmetics';
+import { applyMatchRating } from '@augmentia/shared/domain/ranking';
 import {
   calculateMatchExp,
   calculateMatchSoulStones,
@@ -305,11 +306,8 @@ export class UserProfileRepository {
           matchesPlayed: data.stats.matchesPlayed + 1,
           wins: data.stats.wins + (params.rank === 1 ? 1 : 0),
           top3: data.stats.top3 + (params.rank <= 3 ? 1 : 0),
-          rating: Math.max(
-            100,
-            data.stats.rating +
-              (params.rank <= 4 ? (5 - params.rank) * 12 : -(params.rank - 4) * 10)
-          ),
+          // 1위 +48 ~ 8위 -40, 1000 RP 미만은 잃는 RP 절반 (shared ranking.ts)
+          rating: applyMatchRating(data.stats.rating, params.rank),
         },
       };
 

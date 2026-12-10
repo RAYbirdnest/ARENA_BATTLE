@@ -6,6 +6,7 @@ import { createRng, nextFloat, pickOne, RngState, shuffled } from '../domain/rng
 import {
   draftKindForRound, generateEngravingDraft, generateRelicDraft, generateScrollDraft, rollEngravingTier,
 } from './draftGenerator';
+import { withRecommendation } from './draftAdvisor';
 import type { ClientCommand } from '../protocol/transport';
 import type { RingParticipant } from './ringSimulator';
 
@@ -32,6 +33,10 @@ export interface DraftOption {
   tier: string;
   /** 태그 매칭으로 나온 카드면 직업 태그 라벨 */
   tagLabel?: string;
+  /** 추천 카드 (드래프트당 1장, draftAdvisor.ts) */
+  recommended?: boolean;
+  /** 추천 이유: "직업 전용 각인" · "지금 빌드와 시너지" 등 */
+  recommendReason?: string;
 }
 
 export interface DraftOffer {
@@ -292,7 +297,7 @@ export class MatchDirector {
     } else {
       next = generateRelicDraft(this.rng, draft.kind === 'ARMORY' ? 'ARMORY' : 'MYTHIC_RELIC', [...p.armory, ...(p.mythicRelic ? [p.mythicRelic] : [])], exclude);
     }
-    p.activeDraft = { ...next, rerolls: draft.rerolls + 1 };
+    p.activeDraft = this.recommend(p, { ...next, rerolls: draft.rerolls + 1 });
     return { ok: true };
   }
 
@@ -303,7 +308,7 @@ export class MatchDirector {
     p.gold -= cost;
     const res = generateScrollDraft(this.rng, p.scrollPity, scrollLuckFor(p));
     p.scrollPity = res.nextPity;
-    p.activeDraft = res.offer;
+    p.activeDraft = this.recommend(p, res.offer);
     p.ready = false;
     return { ok: true };
   }
@@ -363,9 +368,9 @@ export class MatchDirector {
       p.gold += MATCH_RULES.ROUND_INCOME_GOLD;
       p.ready = false;
       if (kind === 'ENGRAVING' && engravingTier) {
-        p.activeDraft = generateEngravingDraft(this.rng, { jobId: p.jobId, tier: engravingTier.tier, unlockedEngravings: p.unlockedEngravings, owned: p.engravings });
+        p.activeDraft = this.recommend(p, generateEngravingDraft(this.rng, { jobId: p.jobId, tier: engravingTier.tier, unlockedEngravings: p.unlockedEngravings, owned: p.engravings }));
       } else if (kind === 'ARMORY' || kind === 'MYTHIC_RELIC') {
-        p.activeDraft = generateRelicDraft(this.rng, kind, [...p.armory, ...(p.mythicRelic ? [p.mythicRelic] : [])]);
+        p.activeDraft = this.recommend(p, generateRelicDraft(this.rng, kind, [...p.armory, ...(p.mythicRelic ? [p.mythicRelic] : [])]));
       } else {
         p.activeDraft = null;
       }
@@ -373,13 +378,16 @@ export class MatchDirector {
     }
   }
 
-  /** 봇 정비: 직업 태그와 맞는 카드 우선 선택, 골드가 있으면 스크롤 1장, 준비 완료 */
+  private recommend(p: TournamentPlayer, offer: DraftOffer): DraftOffer {
+    return withRecommendation(offer, { jobId: p.jobId, engravings: p.engravings, armory: p.armory, mythicRelic: p.mythicRelic });
+  }
+
+  /** 봇 정비: 추천 카드 선택(사람에게 보이는 추천과 같은 기준), 골드가 있으면 스크롤 1장, 준비 완료 */
   private playBotPrep(p: TournamentPlayer): void {
     const pickBest = () => {
       const d = p.activeDraft;
       if (!d) return;
-      const idx = Math.max(0, d.options.findIndex((o) => o.tagLabel !== undefined && o.tagLabel !== '공용'));
-      this.pickDraft(p, idx);
+      this.pickDraft(p, Math.max(0, d.options.findIndex((o) => o.recommended)));
     };
     pickBest();
     if (p.gold >= scrollCostFor(p) + 100) {
