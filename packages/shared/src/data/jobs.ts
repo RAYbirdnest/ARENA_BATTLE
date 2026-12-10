@@ -184,7 +184,7 @@ export const JOBS: Record<JobId, JobDef> = {
     },
     dash: RANGED_DASH,
     autoAttack: {
-      kind: 'PROJECTILE', windupSec: 0.1, projectileSpeedPx: 370, projectileRadiusPx: 6, homingTurnRadPerSec: 1.3,
+      kind: 'PROJECTILE', windupSec: 0.1, projectileSpeedPx: 440, projectileRadiusPx: 6, homingTurnRadPerSec: 1.3,
       damageType: 'MAGIC', baseDamage: 22, adRatio: 0, apRatio: 0.6,
     },
   },
@@ -204,7 +204,7 @@ export const JOBS: Record<JobId, JobDef> = {
     },
     dash: RANGED_DASH,
     autoAttack: {
-      kind: 'PROJECTILE', windupSec: 0.08, projectileSpeedPx: 440, projectileRadiusPx: 5, homingTurnRadPerSec: 1.4,
+      kind: 'PROJECTILE', windupSec: 0.08, projectileSpeedPx: 520, projectileRadiusPx: 5, homingTurnRadPerSec: 1.4,
       damageType: 'PHYSICAL', baseDamage: 0, adRatio: 1.0, apRatio: 0,
     },
   },
@@ -243,7 +243,7 @@ export const JOBS: Record<JobId, JobDef> = {
     },
     dash: RANGED_DASH,
     autoAttack: {
-      kind: 'PROJECTILE', windupSec: 0.1, projectileSpeedPx: 370, projectileRadiusPx: 6, homingTurnRadPerSec: 1.3,
+      kind: 'PROJECTILE', windupSec: 0.1, projectileSpeedPx: 440, projectileRadiusPx: 6, homingTurnRadPerSec: 1.3,
       damageType: 'MAGIC', baseDamage: 16, adRatio: 0, apRatio: 0.5,
     },
   },

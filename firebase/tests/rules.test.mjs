@@ -637,6 +637,37 @@ await test('[거부] 남의 이름/HTML로 영혼 잔상 저장', async () => {
   await assertFails(db(U).collection('spiritEchoes/R3/pool').add(echo('<script>')));
 });
 
+// --- 리더보드 (시즌 키는 shared ranking.ts seasonIdAt과 같은 계산)
+const seasonNowId = () => {
+  const now = Date.now();
+  return now < 1799020800000 ? 0 : Math.floor((now - 1799020800000) / 4838400000) + 1;
+};
+const boardDoc = (uid, asUid = uid) => db(asUid).doc(`leaderboards/s${seasonNowId()}/players/${uid}`);
+function boardProfile(rating) {
+  return oldProfile((x) => {
+    x.stats.rating = rating;
+    if (seasonNowId() > 0) x.season = { id: seasonNowId(), peakRating: rating };
+  });
+}
+await test('[허용] 내 리더보드 기록 쓰기 (프로필 RP 그대로)', async () => {
+  const p = await seed(boardProfile(1234));
+  await assertSucceeds(boardDoc(U).set({ nickname: p.nickname, rating: 1234, jobId: 'ranger', updatedAt: Date.now() }));
+});
+await test('[거부] 리더보드에 RP 부풀려 쓰기', async () => {
+  const p = await seed(boardProfile(1234));
+  await assertFails(boardDoc(U).set({ nickname: p.nickname, rating: 2500, jobId: 'ranger', updatedAt: Date.now() }));
+});
+await test('[거부] 남의 리더보드 기록 쓰기', async () => {
+  const p = await seed(boardProfile(1234));
+  await assertFails(boardDoc(U, OTHER).set({ nickname: p.nickname, rating: 1234, jobId: 'ranger', updatedAt: Date.now() }));
+});
+await test('[허용] 리더보드 상위 50명 읽기', async () => {
+  await assertSucceeds(db(U).collection(`leaderboards/s${seasonNowId()}/players`).orderBy('rating', 'desc').limit(50).get());
+});
+await test('[거부] 리더보드를 개수 제한 없이 읽기', async () => {
+  await assertFails(db(U).collection(`leaderboards/s${seasonNowId()}/players`).get());
+});
+
 // ================================================================= 결과 출력
 await env.cleanup();
 

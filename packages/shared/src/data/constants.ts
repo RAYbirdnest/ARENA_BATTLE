@@ -23,8 +23,7 @@ export const MATCH_RULES = {
   SCROLL_DISCOUNT_GOLD: 350, // 서기관의 축복(eng_e06)
   SCROLL_PITY_THRESHOLD: 5,
   MAX_ARMORY_SLOTS: 2,
-  /** 정비 상점 [초안]: 모루 = 무구 3개 중 1개 선택, 진열대 = 라운드마다 바뀌는 무구 3개를 바로 구매 */
-  ANVIL_COST_GOLD: 600,
+  /** 정비 상점 무구 진열대 [초안]: 라운드마다 바뀌는 무구 3개를 골드로 바로 구매 */
   ARMORY_SHOP_COST_GOLD: 800,
   ARMORY_SHOP_SIZE: 3,
   MAX_MYTHIC_RELIC_SLOTS: 1,

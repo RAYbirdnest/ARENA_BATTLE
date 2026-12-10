@@ -1,6 +1,7 @@
 import { JobId, MATCH_RULES } from '../data/constants';
 import { ArcaneArtId } from '../data/arcaneArts';
 import { ENGRAVINGS } from '../data/engravings';
+import { RELICS } from '../data/relics';
 import { JOBS, JOB_IDS } from '../data/jobs';
 import { createRng, nextFloat, pickOne, RngState, shuffled } from '../domain/rng';
 import {
@@ -44,8 +45,6 @@ export interface DraftOffer {
   options: DraftOption[];
   /** 이 드래프트에서 이미 리롤한 횟수 */
   rerolls: number;
-  /** 상점의 모루로 연 드래프트인가 (화면 제목용) */
-  fromAnvil?: boolean;
 }
 
 export interface TournamentPlayer {
@@ -239,9 +238,6 @@ export class MatchDirector {
       case 'BUY_SCROLL':
         result = this.buyScroll(p);
         break;
-      case 'BUY_ANVIL':
-        result = this.buyAnvil(p);
-        break;
       case 'BUY_ARMORY':
         result = this.buyArmory(p, cmd.relicId);
         break;
@@ -308,7 +304,7 @@ export class MatchDirector {
     } else {
       next = generateRelicDraft(this.rng, draft.kind === 'ARMORY' ? 'ARMORY' : 'MYTHIC_RELIC', this.ownedRelics(p), exclude);
     }
-    p.activeDraft = this.recommend(p, { ...next, rerolls: draft.rerolls + 1, ...(draft.fromAnvil ? { fromAnvil: true } : {}) });
+    p.activeDraft = this.recommend(p, { ...next, rerolls: draft.rerolls + 1 });
     return { ok: true };
   }
 
@@ -332,16 +328,6 @@ export class MatchDirector {
   private equipArmory(p: TournamentPlayer, id: string): void {
     if (p.armory.length >= MATCH_RULES.MAX_ARMORY_SLOTS) p.armory.shift();
     p.armory.push(id);
-  }
-
-  /** 모루: 무구 3개 중 하나를 고르는 드래프트를 연다 (운명의 주사위로 다시 뽑기 가능) */
-  private buyAnvil(p: TournamentPlayer): CommandResult {
-    if (p.activeDraft) return { ok: false, reason: 'DRAFT_PENDING' };
-    if (p.gold < MATCH_RULES.ANVIL_COST_GOLD) return { ok: false, reason: 'NOT_ENOUGH_GOLD' };
-    p.gold -= MATCH_RULES.ANVIL_COST_GOLD;
-    p.activeDraft = this.recommend(p, { ...generateRelicDraft(this.rng, 'ARMORY', this.ownedRelics(p)), fromAnvil: true });
-    p.ready = false;
-    return { ok: true };
   }
 
   /** 진열대의 무구를 바로 구매 */
@@ -428,7 +414,7 @@ export class MatchDirector {
     return withRecommendation(offer, { jobId: p.jobId, engravings: p.engravings, armory: p.armory, mythicRelic: p.mythicRelic });
   }
 
-  /** 봇 정비: 추천 카드 선택(사람에게 보이는 추천과 같은 기준), 무구 칸이 비면 모루, 골드가 남으면 스크롤 1장, 준비 완료 */
+  /** 봇 정비: 추천 카드 선택(사람에게 보이는 추천과 같은 기준), 무구 칸이 비면 진열대 구매, 골드가 남으면 스크롤 1장, 준비 완료 */
   private playBotPrep(p: TournamentPlayer): void {
     const pickBest = () => {
       const d = p.activeDraft;
@@ -436,9 +422,15 @@ export class MatchDirector {
       this.pickDraft(p, Math.max(0, d.options.findIndex((o) => o.recommended)));
     };
     pickBest();
-    if (p.armory.length < MATCH_RULES.MAX_ARMORY_SLOTS && p.gold >= MATCH_RULES.ANVIL_COST_GOLD) {
-      this.buyAnvil(p);
-      pickBest();
+    // 무구 칸이 비어 있으면 진열대에서 추천 무구를 산다
+    const shop = p.armoryShop ?? [];
+    if (p.armory.length < MATCH_RULES.MAX_ARMORY_SLOTS && shop.length > 0 && p.gold >= MATCH_RULES.ARMORY_SHOP_COST_GOLD) {
+      const offer = this.recommend(p, {
+        kind: 'ARMORY', rerolls: 0,
+        options: shop.map((id) => ({ id, name: RELICS[id]?.name ?? id, desc: RELICS[id]?.desc ?? '', tier: 'GOLD', tagLabel: '무구' })),
+      });
+      const pick = offer.options.find((o) => o.recommended) ?? offer.options[0];
+      if (pick) this.buyArmory(p, pick.id);
     }
     if (p.gold >= scrollCostFor(p) + 100) {
       this.buyScroll(p);

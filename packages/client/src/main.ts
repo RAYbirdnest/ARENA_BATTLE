@@ -65,10 +65,6 @@ const prepView = new PrepOverlayView(uiMount, {
     audioManager.playSfx('ui_click');
     activeTransport?.sendCommand({ type: 'BUY_SCROLL' });
   },
-  onBuyAnvil: () => {
-    audioManager.playSfx('ui_click');
-    activeTransport?.sendCommand({ type: 'BUY_ANVIL' });
-  },
   onBuyArmory: (relicId) => {
     audioManager.playSfx('draft_pick');
     activeTransport?.sendCommand({ type: 'BUY_ARMORY', relicId });

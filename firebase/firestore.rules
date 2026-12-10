@@ -610,6 +610,32 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ---------------------------------------------------------------- leaderboards/s{시즌}/players/{uid}
+    // 시즌 리더보드. 순위 값은 시즌 최고 RP(시즌 프로필이 생기기 전에는 지금 RP).
+    // 본인 프로필에 있는 값 그대로만 쓸 수 있어서 부풀릴 수 없다. 최고 RP 기준이라 진 뒤에 기록을 안 올려도 이득이 없다.
+    function boardRating(prof) {
+      return 'season' in prof ? prof.season.peakRating : prof.stats.rating;
+    }
+    function validBoardEntry(seasonKey, uid) {
+      let d = request.resource.data;
+      let prof = get(/databases/$(database)/documents/users/$(uid)).data;
+      return seasonKey == 's' + string(seasonNow())
+        && prof.get('season', {'id': 0}).id == seasonNow()
+        && d.keys().hasOnly(['nickname', 'rating', 'jobId', 'updatedAt'])
+        && d.nickname == prof.nickname
+        && d.rating == boardRating(prof)
+        && d.jobId in ALL_JOBS()
+        && notFuture(d.updatedAt);
+    }
+
+    match /leaderboards/{seasonKey}/players/{uid} {
+      allow get: if signedIn();
+      // 순위표는 한 번에 100명까지만 읽는다 (비용 제한)
+      allow list: if signedIn() && request.query.limit <= 100;
+      allow create, update: if isSelf(uid) && validBoardEntry(seasonKey, uid);
+      allow delete: if false;
+    }
+
     // 그 외 경로는 전부 차단
     match /{document=**} {
       allow read, write: if false;

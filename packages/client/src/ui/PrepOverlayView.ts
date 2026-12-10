@@ -12,7 +12,6 @@ export interface PrepUiCallbacks {
   onPickDraft: (optionIndex: number) => void;
   onReroll: () => void;
   onBuyScroll: () => void;
-  onBuyAnvil: () => void;
   onBuyArmory: (relicId: string) => void;
   onSelectArt: (artId: ArcaneArtId) => void;
   onToggleReady: (ready: boolean) => void;
@@ -72,7 +71,6 @@ export class PrepOverlayView {
     const scrollCost = hasScribe ? MATCH_RULES.SCROLL_DISCOUNT_GOLD : MATCH_RULES.SCROLL_COST_GOLD;
     const canBuyScroll = me.activeDraft === null && me.gold >= scrollCost;
     const lockArt = me.engravings.includes('eng_m05');
-    const canBuyAnvil = me.activeDraft === null && me.gold >= MATCH_RULES.ANVIL_COST_GOLD;
 
     const html = `
       <div class="prep-topbar">
@@ -108,10 +106,6 @@ export class PrepOverlayView {
         </div>
 
         <div class="prep-actions">
-          <button id="btn-buy-anvil" class="prep-btn gold" ${canBuyAnvil ? '' : 'disabled'}
-            ${tipAttrs({ title: '🔨 모루', meta: `${MATCH_RULES.ANVIL_COST_GOLD}G`, body: '무구 3개 중 하나를 골라 장착해요. 운명의 주사위로 다시 뽑을 수 있어요. 무구 칸이 가득 차 있으면 가장 먼저 얻은 무구와 바뀌어요.' })}>
-            🔨 모루 (${MATCH_RULES.ANVIL_COST_GOLD}G)
-          </button>
           <button id="btn-buy-scroll" class="prep-btn gold" ${canBuyScroll ? '' : 'disabled'}>
             📜 스크롤 구매 (${scrollCost}G) · 천장 ${me.scrollPity}/${MATCH_RULES.SCROLL_PITY_THRESHOLD}
           </button>
@@ -145,7 +139,7 @@ export class PrepOverlayView {
       SCROLL: '마법 스크롤 선택',
     };
 
-    const title = draft.fromAnvil ? '🔨 모루 — 무구 선택' : titleMap[draft.kind];
+    const title = titleMap[draft.kind];
     return `
       <div class="draft-header">
         <h3>${title}</h3>
@@ -202,7 +196,7 @@ export class PrepOverlayView {
           <strong>🛒 무구 진열대</strong>
           <span>무구 칸 ${me.armory.length}/${max}${full ? ` · 사면 「${oldest}」와 교체` : ''} · 다음 라운드에 새로 진열</span>
         </div>
-        <div class="shop-grid">${cards || '<div class="shop-empty">이번 라운드 진열대를 모두 샀어요. 🔨 모루로 무구를 더 얻을 수 있어요.</div>'}</div>
+        <div class="shop-grid">${cards || '<div class="shop-empty">이번 라운드 진열대를 모두 샀어요. 다음 라운드에 새 무구가 놓여요.</div>'}</div>
       </div>
     `;
   }
@@ -217,9 +211,6 @@ export class PrepOverlayView {
 
     const scrollBtn = this.root.querySelector<HTMLButtonElement>('#btn-buy-scroll');
     if (scrollBtn) scrollBtn.onclick = () => this.cb.onBuyScroll();
-
-    const anvilBtn = this.root.querySelector<HTMLButtonElement>('#btn-buy-anvil');
-    if (anvilBtn) anvilBtn.onclick = () => this.cb.onBuyAnvil();
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-buy-armory]').forEach((btn) => {
       btn.onclick = () => this.cb.onBuyArmory(btn.dataset.buyArmory ?? '');

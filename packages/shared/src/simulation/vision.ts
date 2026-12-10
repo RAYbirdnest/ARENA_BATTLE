@@ -13,9 +13,9 @@ import type { ArenaDef } from '../data/arenas';
 
 export const VISION_RULES = {
   /** 몸 주변은 어느 방향이든 보인다 */
-  NEAR_RADIUS_PX: 160,
+  NEAR_RADIUS_PX: 135,
   /** 바라보는 방향 부채꼴 */
-  CONE_RANGE_PX: 560,
+  CONE_RANGE_PX: 520,
   CONE_HALF_ANGLE_RAD: (55 * Math.PI) / 180,
   /** 석주 가장자리 너머가 살짝 보이도록 석주 반지름을 줄여서 판정 */
   PILLAR_SHRINK_PX: 3,

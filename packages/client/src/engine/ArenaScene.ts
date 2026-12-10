@@ -86,6 +86,8 @@ export class ArenaScene extends Phaser.Scene {
   private pointerWorld: { x: number; y: number } | null = null;
   /** 카메라가 따라가는 지점 · 배율 (부드럽게 보간) */
   private camTarget = { x: 0, y: 0, zoom: 1 };
+  /** 바라보는 쪽으로 미리 보여 주는 거리 (천천히 따라가서 마우스를 휘둘러도 화면이 흔들리지 않게) */
+  private camLook = { x: 0, y: 0 };
   /** 마지막 입력이 마우스였나 (마우스면 마우스 쪽을, 터치면 적 · 이동 방향을 바라본다) */
   private mouseMode = false;
 
@@ -192,11 +194,10 @@ export class ArenaScene extends Phaser.Scene {
     const fullDiameter = this.arena.radiusPx * 2 + 70;
     const me = this.curr ? this.unitPos(this.mySlot) : null;
     if (!me) return { x: 0, y: portrait ? (h - usableH) / 2 / (short / fullDiameter) : 0, zoom: short / fullDiameter };
-    // 화면 짧은 변에 담을 월드 지름 (세로 화면은 조금 더 가깝게)
-    const diameter = portrait ? 620 : 760;
+    // 화면 짧은 변에 담을 월드 지름 (필드 전체를 담지 않고 가깝게. 세로 화면은 더 가깝게)
+    const diameter = portrait ? 540 : 640;
     const zoom = short / diameter;
-    const ahead = portrait ? 90 : 150;
-    const focus = { x: me.x + Math.cos(this.lookRad) * ahead, y: me.y + Math.sin(this.lookRad) * ahead };
+    const focus = { x: me.x + this.camLook.x, y: me.y + this.camLook.y };
     // 결계 밖이 너무 많이 보이지 않게 중심을 안쪽으로 당김
     const maxOff = Math.max(0, this.arena.radiusPx + 35 - diameter / 2);
     const len = Math.hypot(focus.x, focus.y);
@@ -204,16 +205,36 @@ export class ArenaScene extends Phaser.Scene {
     return { x: focus.x * k, y: focus.y * k + (portrait ? (h - usableH) / 2 / zoom : 0), zoom };
   }
 
+  /**
+   * 화면 흔들림(멀미) 줄이기: 프레임 속도와 상관없이 시간 기준으로 천천히 따라간다.
+   *  - 미리 보기 거리는 작게(가로 60px · 세로 35px), 마우스가 캐릭터에서 멀 때만, 0.8초에 걸쳐 바뀜
+   *  - 위치는 0.3초, 배율은 0.6초에 걸쳐 따라감
+   */
   private fitCamera(snap = true): void {
     const cam = this.cameras.main;
-    const want = this.desiredView();
-    if (snap) {
-      this.camTarget = want;
-    } else {
-      this.camTarget.x += (want.x - this.camTarget.x) * 0.08;
-      this.camTarget.y += (want.y - this.camTarget.y) * 0.08;
-      this.camTarget.zoom += (want.zoom - this.camTarget.zoom) * 0.05;
+    const dt = Math.min(0.1, this.game.loop.delta / 1000);
+    const ease = (tau: number) => (snap ? 1 : 1 - Math.exp(-dt / tau));
+    const portrait = this.scale.height > this.scale.width;
+    const me = this.curr ? this.unitPos(this.mySlot) : null;
+    let strength = 0;
+    if (me && this.fogOn) {
+      if (this.mouseMode && this.pointerWorld) {
+        const d = Math.hypot(this.pointerWorld.x - me.x, this.pointerWorld.y - me.y);
+        strength = Phaser.Math.Clamp((d - 120) / 280, 0, 1);
+      } else {
+        strength = 0.5;
+      }
     }
+    const ahead = (portrait ? 35 : 60) * strength;
+    const k = ease(0.8);
+    this.camLook.x += (Math.cos(this.lookRad) * ahead - this.camLook.x) * k;
+    this.camLook.y += (Math.sin(this.lookRad) * ahead - this.camLook.y) * k;
+    const want = this.desiredView();
+    const kp = ease(0.3);
+    const kz = ease(0.6);
+    this.camTarget.x += (want.x - this.camTarget.x) * kp;
+    this.camTarget.y += (want.y - this.camTarget.y) * kp;
+    this.camTarget.zoom += (want.zoom - this.camTarget.zoom) * kz;
     cam.setZoom(this.camTarget.zoom);
     cam.centerOn(this.camTarget.x, this.camTarget.y);
   }

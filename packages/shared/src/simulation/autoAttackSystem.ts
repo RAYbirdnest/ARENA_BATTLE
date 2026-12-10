@@ -1,6 +1,7 @@
 import { COMBAT_RULES, SIM } from '../data/constants';
 import { JOBS } from '../data/jobs';
-import { canAttack, isStealthed } from '../domain/statusEffects';
+import { canAttack, canMove, isStealthed } from '../domain/statusEffects';
+import { effectiveMoveSpeed } from './movementSystem';
 import { canSeePoint, canSeeUnit } from './vision';
 import { ACTION_CODE, RingProjectile, RingUnitState } from '../domain/ringState';
 import { MinionEntity } from '../domain/ringEntities';
@@ -116,16 +117,18 @@ function releaseAuto(ctx: SimContext, unit: RingUnitState, kind: AutoTarget['kin
     return;
   }
 
-  // 원거리: 대상의 지금 위치로 발사, 유닛 대상이면 약한 유도
+  // 원거리: 유닛이면 지금 움직임을 이어 간다고 보고 만나는 지점을 노림(좌우 무빙 대응) + 약한 유도
   let tx = unit.x + Math.cos(facingAtStart) * 100;
   let ty = unit.y + Math.sin(facingAtStart) * 100;
   let homingTarget: number | null = null;
   if (kind === 'UNIT') {
     const t = ctx.state.units[id];
     if (t) {
-      tx = t.x;
-      ty = t.y;
-      homingTarget = t.slotId;
+      const lead = leadPoint(ctx, unit, t, aa.projectileSpeedPx);
+      tx = lead.x;
+      ty = lead.y;
+      // 앞을 내다보고 쐈으면 유도하지 않는다 (유도가 지금 위치로 꺾어 예측을 망치므로). 서 있는 대상만 약한 유도
+      homingTarget = lead.x === t.x && lead.y === t.y ? t.slotId : null;
     }
   } else if (kind === 'ENTITY') {
     const e = ctx.state.entities.list.find((x) => x.id === id);
@@ -145,6 +148,38 @@ function releaseAuto(ctx: SimContext, unit: RingUnitState, kind: AutoTarget['kin
     homingElapsedSec: 0, homingTurnedRad: 0, homingActive: homingTarget !== null, cleavable: true,
   };
   ctx.state.projectiles.push(p);
+}
+
+/** 예측 조준이 내다보는 최대 시간 (너무 먼 곳을 노리지 않게) */
+const LEAD_MAX_SEC = 1.0;
+
+/**
+ * 원거리 평타 예측 조준: 대상이 지금 이동 입력대로 계속 움직인다고 보고 투사체와 만나는 지점.
+ * 한 방향으로 계속 움직이면 맞고(측정: 한 방향 무빙 적중 약 80%), 날아오는 동안 방향을 바꾸거나 대쉬하면 피할 수 있다.
+ * (최근 평균 속도로 예측하는 방식도 시험했지만 방향을 바꾼 직후에 늦게 따라가 적중률이 더 낮았다)
+ */
+function leadPoint(ctx: SimContext, shooter: RingUnitState, t: RingUnitState, speed: number): { x: number; y: number } {
+  let vx = 0;
+  let vy = 0;
+  if (canMove(t.status) && !t.dash && !t.displacement && t.windup?.kind !== 'CAST') {
+    const len = Math.hypot(t.input.moveX, t.input.moveY);
+    if (len > 0.01) {
+      const v = (effectiveMoveSpeed(ctx, t) * Math.min(1, len)) / len;
+      vx = t.input.moveX * v;
+      vy = t.input.moveY * v;
+    }
+  }
+  if (vx === 0 && vy === 0) return { x: t.x, y: t.y };
+  // |대상 + 속도·τ − 쏘는 사람| = 투사체 속도·τ 인 τ (투사체가 더 빠르므로 양수 해가 하나)
+  const dx = t.x - shooter.x;
+  const dy = t.y - shooter.y;
+  const a = vx * vx + vy * vy - speed * speed;
+  const b = 2 * (dx * vx + dy * vy);
+  const c = dx * dx + dy * dy;
+  const disc = b * b - 4 * a * c;
+  if (a >= 0 || disc < 0) return { x: t.x, y: t.y };
+  const tau = Math.min(LEAD_MAX_SEC, Math.max(0, (-b - Math.sqrt(disc)) / (2 * a)));
+  return { x: t.x + vx * tau, y: t.y + vy * tau };
 }
 
 /** 평타 적중: 치명 판정 → 피해 → 적중 훅 */

@@ -431,3 +431,27 @@
     grid-template-columns: 1fr;
   }
 }
+/* ---------------------------------------------------------------- 랭킹 탭 */
+.lb-ranking .rk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rk-grid { display: grid; grid-template-columns: 260px 1fr; gap: 14px; margin-top: 8px; }
+.rk-me { padding: 12px; border-radius: 10px; background: rgba(255, 216, 107, 0.08); border: 1px solid rgba(255, 216, 107, 0.4); }
+.rk-me-tier { font-size: 20px; font-weight: 800; color: #ffd86b; }
+.rk-me-rp { font-size: 15px; margin: 2px 0 6px; }
+.rk-me-sub { font-size: 12px; color: #9aa4c4; margin-top: 6px; }
+.rk-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.rk-bar > div { height: 100%; background: #ffd86b; }
+.rk-ladder { list-style: none; margin: 10px 0 0; padding: 0; font-size: 12px; }
+.rk-ladder li { display: grid; grid-template-columns: 64px 70px 1fr; gap: 6px; padding: 4px 6px; border-radius: 6px; color: #c9cfe0; }
+.rk-ladder li.on { background: rgba(255, 216, 107, 0.15); color: #fff; }
+.rk-ladder em { font-style: normal; color: #9aa4c4; }
+.rk-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rk-table th { text-align: left; color: #9aa4c4; font-weight: 600; padding: 4px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+.rk-table td { padding: 5px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); white-space: nowrap; }
+.rk-table td:nth-child(2) { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.rk-table tr.rk-mine td { background: rgba(112, 161, 255, 0.18); }
+.rk-table tr.rk-top1 td:first-child, .rk-table tr.rk-top2 td:first-child, .rk-table tr.rk-top3 td:first-child { font-size: 16px; }
+.rk-note { color: #9aa4c4; font-size: 13px; }
+@media (max-width: 640px) {
+  .rk-grid { grid-template-columns: 1fr; }
+  .rk-table td:nth-child(3), .rk-table th:nth-child(3) { display: none; }
+}

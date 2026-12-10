@@ -109,8 +109,9 @@ describe('대쉬', () => {
     ranger.x = -200; ranger.y = 0; v.x = 110; v.y = 0;
     for (let i = 0; i < 6 && sim.state.projectiles.length === 0; i++) sim.step();
     const proj = sim.state.projectiles[0]!;
-    // 투사체가 거의 도착했을 때 적 방향으로 돌파 스텝
-    while (Math.abs(proj.x - v.x) > 60 && sim.state.projectiles.length > 0) sim.step();
+    // 투사체가 거의 도착했을 때(약 2.7틱 전) 적 방향으로 돌파 스텝
+    const near = (proj.speedPx / SIM.TICK_RATE) * 2.7;
+    while (Math.abs(proj.x - v.x) > near && sim.state.projectiles.length > 0) sim.step();
     sim.setInput(1, move(0, 0, [{ kind: 'DASH', dirX: -1, dirY: 0 }]));
     const events: string[] = [];
     for (let i = 0; i < 4; i++) events.push(...sim.step().map((e) => e.type));

@@ -15,7 +15,6 @@ export type ClientCommand =
   | { type: 'PICK_DRAFT'; optionIndex: number }
   | { type: 'REROLL_DRAFT' }
   | { type: 'BUY_SCROLL' }
-  | { type: 'BUY_ANVIL' }
   | { type: 'BUY_ARMORY'; relicId: string }
   | { type: 'SELECT_ART'; artId: ArcaneArtId }
   | { type: 'SET_READY'; ready: boolean };

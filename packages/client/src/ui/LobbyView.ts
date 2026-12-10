@@ -21,9 +21,13 @@ import {
 } from '@augmentia/shared/domain/progression';
 import { DEFAULT_JOB_LOADOUT, JOB_PALETTES } from '../engine/rendering/AssetManifest';
 import { UserProfileDoc } from '../net/UserProfileRepository';
+import { RANK_TIERS, rankInfo, seasonEndsAt } from '@augmentia/shared/domain/ranking';
+import { BoardData, boardRatingOf, LEADERBOARD_SIZE } from '../net/leaderboard';
 import { describeError } from './errorText';
 
-export type LobbyTab = 'PLAY' | 'REBIRTH' | 'MASTERY' | 'SANCTUARY';
+export type LobbyTab = 'PLAY' | 'REBIRTH' | 'MASTERY' | 'SANCTUARY' | 'RANKING';
+
+const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export interface LobbyCallbacks {
   onStartMatchmaking: (opts: { region: 'asia' | 'na' | 'eu'; useFateStones: number }) => Promise<void>;
@@ -38,6 +42,7 @@ export interface LobbyCallbacks {
   onClaimMilestone: (jobId: JobId, level: 2 | 3 | 4 | 5 | 7 | 10) => Promise<void>;
   onUnlockItem: (target: { kind: 'ART'; id: ArcaneArtId } | { kind: 'ENGRAVING'; id: string }) => Promise<void>;
   onChargeFateStone: () => Promise<void>;
+  onLoadLeaderboard: () => Promise<BoardData>;
 }
 
 const JOB_ORDER: JobId[] = ['vanguard', 'arcanist', 'ranger', 'berserker', 'necromancer', 'shadowblade'];
@@ -51,6 +56,9 @@ export class LobbyView {
   private useFateStonesCount = 0;
   private selectedPromotionTarget: RebirthJobId | undefined;
   private matchingBusy = false;
+  private board: BoardData | null = null;
+  private boardLoadedAt = 0;
+  private boardState: 'idle' | 'loading' | 'error' = 'idle';
   private toastMsg = '';
 
   constructor(parent: HTMLElement, private readonly cb: LobbyCallbacks) {
@@ -145,7 +153,7 @@ export class LobbyView {
           <span class="lb-chip">🎲 운명석 <strong>${p.economy.fateStones}/${MATCH_RULES.MAX_FATE_STONES}</strong>
             ${p.economy.fateStones < MATCH_RULES.MAX_FATE_STONES ? '<button id="lb-charge-fate" class="lb-mini-btn">+충전</button>' : ''}
           </span>
-          <span class="lb-chip">🏆 ${p.stats.rating} RP (${p.stats.wins}승)</span>
+          <span class="lb-chip">🏆 ${rankInfo(p.stats.rating).label} · ${p.stats.rating} RP</span>
         </div>
       </header>
 
@@ -158,6 +166,7 @@ export class LobbyView {
           🎖️ 숙련도 · 외형 ${claimableCount > 0 ? `<span class="lb-dot">${claimableCount}</span>` : ''}
         </button>
         <button class="lb-tab ${this.activeTab === 'SANCTUARY' ? 'active' : ''}" data-tab="SANCTUARY">📜 성소 해금</button>
+        <button class="lb-tab ${this.activeTab === 'RANKING' ? 'active' : ''}" data-tab="RANKING">🏆 랭킹</button>
       </nav>
 
       <main class="lb-body">
@@ -165,6 +174,7 @@ export class LobbyView {
         ${this.activeTab === 'REBIRTH' ? this.renderRebirthTab(p, canRebirth) : ''}
         ${this.activeTab === 'MASTERY' ? this.renderMasteryTab(p) : ''}
         ${this.activeTab === 'SANCTUARY' ? this.renderSanctuaryTab(p) : ''}
+        ${this.activeTab === 'RANKING' ? this.renderRankingTab(p) : ''}
       </main>
 
       ${this.toastMsg ? `<div class="lb-toast">${this.toastMsg}</div>` : ''}
@@ -400,6 +410,91 @@ export class LobbyView {
     `;
   }
 
+  /** 순위표를 불러온다 (30초 안에 다시 열면 그대로 사용) */
+  private async loadBoard(force: boolean): Promise<void> {
+    if (this.boardState === 'loading') return;
+    if (!force && this.board && Date.now() - this.boardLoadedAt < 30_000) return;
+    this.boardState = 'loading';
+    this.render();
+    try {
+      this.board = await this.cb.onLoadLeaderboard();
+      this.boardLoadedAt = Date.now();
+      this.boardState = 'idle';
+    } catch (err) {
+      console.warn('[lobby] 순위표 불러오기 실패', err);
+      this.boardState = 'error';
+    }
+    this.render();
+  }
+
+  private renderRankingTab(p: UserProfileDoc): string {
+    const now = Date.now();
+    const seasonId = this.board?.seasonId ?? p.season?.id ?? 0;
+    const endsAt = seasonEndsAt(seasonId);
+    const days = Math.max(0, Math.ceil((endsAt - now) / 86_400_000));
+    const seasonTitle = seasonId === 0
+      ? `프리시즌 · 시즌 1은 ${new Date(endsAt).toLocaleDateString('ko-KR')} 시작 (${days}일 남음)`
+      : `시즌 ${seasonId} · 종료까지 ${days}일`;
+    const best = boardRatingOf(p);
+    const cur = rankInfo(p.stats.rating);
+    const bestInfo = rankInfo(best);
+
+    const myCard = `
+      <div class="rk-me">
+        <div class="rk-me-tier">${cur.label}</div>
+        <div class="rk-me-rp">${p.stats.rating} RP</div>
+        <div class="rk-bar"><div style="width:${Math.round(cur.progress * 100)}%"></div></div>
+        <div class="rk-me-sub">${seasonId === 0 ? '순위는 지금 RP 기준' : `시즌 최고 ${best} RP (${bestInfo.label}) — 순위 · 시즌 보상 기준`}</div>
+      </div>`;
+
+    let list = '';
+    if (this.boardState === 'loading' && !this.board) {
+      list = '<p class="rk-note">순위표를 불러오는 중...</p>';
+    } else if (this.boardState === 'error') {
+      list = '<p class="rk-note">순위표를 불러오지 못했어요. <button id="rk-retry" class="lb-secondary">다시 시도</button></p>';
+    } else if (this.board && !this.board.online) {
+      list = '<p class="rk-note">오프라인 모드에서는 다른 플레이어 순위를 볼 수 없어요. Firebase를 연결하면 시즌 순위표가 열려요.</p>';
+    } else if (this.board) {
+      const rows = this.board.top;
+      const myIdx = rows.findIndex((r) => r.uid === p.uid);
+      list = rows.length === 0
+        ? '<p class="rk-note">아직 이번 시즌 기록이 없어요. 아레나에서 첫 기록을 남겨 보세요.</p>'
+        : `<table class="rk-table">
+            <thead><tr><th>순위</th><th>닉네임</th><th>직업</th><th>티어</th><th>RP</th></tr></thead>
+            <tbody>
+              ${rows.map((r, i) => `
+                <tr class="${r.uid === p.uid ? 'rk-mine' : ''} ${i < 3 ? `rk-top${i + 1}` : ''}">
+                  <td>${i < 3 ? ['🥇', '🥈', '🥉'][i] : i + 1}</td>
+                  <td>${escHtml(r.nickname)}</td>
+                  <td>${JOBS[r.jobId]?.name ?? ''}</td>
+                  <td>${rankInfo(r.rating).label}</td>
+                  <td>${r.rating}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+          ${myIdx < 0 ? `<p class="rk-note">내 순위: ${LEADERBOARD_SIZE}위 밖 · ${best} RP (아레나를 한 판 하면 기록이 올라가요)</p>` : ''}`;
+    }
+
+    const ladder = RANK_TIERS.slice().reverse().map((t) => `
+      <li class="${bestInfo.tier.id === t.id ? 'on' : ''}">
+        <strong>${t.name}</strong><span>${t.minRating}+ RP</span>
+        <em>${t.seasonRewardSoulStones ? `시즌 보상 💎${t.seasonRewardSoulStones}${t.seasonRewardCosmeticId ? ' + 칭호' : ''}` : '보상 없음'}</em>
+      </li>`).join('');
+
+    return `
+      <section class="lb-ranking">
+        <div class="rk-head">
+          <h3>🏆 ${seasonTitle}</h3>
+          ${this.board?.online ? '<button id="rk-refresh" class="lb-secondary">새로고침</button>' : ''}
+        </div>
+        <div class="rk-grid">
+          <div>${myCard}<ul class="rk-ladder">${ladder}</ul></div>
+          <div class="rk-list">${list}</div>
+        </div>
+      </section>
+    `;
+  }
+
   private renderSanctuaryTab(p: UserProfileDoc): string {
     const lockedArts = Object.values(ARCANE_ARTS).filter((a) => !a.unlockedByDefault);
     const unlockableEngravings = Object.values(ENGRAVINGS).filter(
@@ -490,8 +585,14 @@ export class LobbyView {
       btn.onclick = () => {
         this.activeTab = btn.dataset.tab as LobbyTab;
         this.render();
+        if (this.activeTab === 'RANKING') void this.loadBoard(false);
       };
     });
+
+    for (const id of ['#rk-refresh', '#rk-retry']) {
+      const b = this.root.querySelector<HTMLButtonElement>(id);
+      if (b) b.onclick = () => void this.loadBoard(true);
+    }
 
     const editNameBtn = this.root.querySelector<HTMLButtonElement>('#lb-edit-name');
     if (editNameBtn) {

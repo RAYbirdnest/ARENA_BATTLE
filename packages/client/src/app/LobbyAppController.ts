@@ -6,6 +6,7 @@
 // =============================================================================
 
 import { JobId } from '@augmentia/shared/data/constants';
+import { fetchLeaderboard, syncLeaderboard } from '../net/leaderboard';
 import { botDifficultyForRating } from '@augmentia/shared/domain/ranking';
 import { questDayIndex } from '@augmentia/shared/domain/quests';
 import { IMatchTransport, MatchEvent } from '@augmentia/shared/protocol/transport';
@@ -62,7 +63,10 @@ export class LobbyAppController {
       onStartLocalPractice: () => this.startPractice(),
       onChangeNickname: async (name) => {
         const ok = await this.repo.reserveNickname(this.uid, name);
-        if (ok) await this.reload();
+        if (ok) {
+          await this.reload();
+          if (this.profile) void syncLeaderboard(this.profile);
+        }
         return ok;
       },
       onSaveLoadout: async (loadout) => this.apply(await this.repo.saveLoadout(this.uid, loadout)),
@@ -70,6 +74,7 @@ export class LobbyAppController {
       onClaimMilestone: async (jobId, level) => this.apply(await this.repo.claimMasteryMilestone(this.uid, jobId, level)),
       onUnlockItem: async (target) => this.apply(await this.repo.unlockWithSoulStones(this.uid, target)),
       onChargeFateStone: async () => this.apply(await this.repo.grantFateStone(this.uid)),
+      onLoadLeaderboard: () => fetchLeaderboard(),
     });
     this.result = new MatchResultModal(mount, (doubled) => this.claimResult(doubled));
 
@@ -86,6 +91,7 @@ export class LobbyAppController {
       console.warn('[lobby] 시즌 · 과제 갱신 실패', err);
     }
     this.lobby.show(this.profile);
+    void syncLeaderboard(this.profile);
     if (!this.online) this.lobby.setToast('오프라인 모드: 진행도는 이 브라우저에만 저장돼요.');
   }
 
@@ -215,6 +221,7 @@ export class LobbyAppController {
         isAdDoubled: doubled,
       });
       this.profile = res.profile;
+      void syncLeaderboard(res.profile);
       this.backToLobby();
       return {
         soulLevelAfter: res.profile.progression.soulLevel,

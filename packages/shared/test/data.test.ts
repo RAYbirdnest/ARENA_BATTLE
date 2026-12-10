@@ -39,13 +39,13 @@ describe('직업 데이터', () => {
     }
   });
 
-  it('원거리 평타 유도 선회는 1.3~1.4 rad/s, 투사체 속도는 370 또는 440', () => {
+  it('원거리 평타 유도 선회는 1.3~1.4 rad/s, 투사체 속도는 440 또는 520', () => {
     for (const id of JOB_IDS) {
       const aa = JOBS[id].autoAttack;
       if (aa.kind !== 'PROJECTILE') continue;
       expect(aa.homingTurnRadPerSec).toBeGreaterThanOrEqual(1.3);
       expect(aa.homingTurnRadPerSec).toBeLessThanOrEqual(1.4);
-      expect([370, 440]).toContain(aa.projectileSpeedPx);
+      expect([440, 520]).toContain(aa.projectileSpeedPx);
     }
   });
 
