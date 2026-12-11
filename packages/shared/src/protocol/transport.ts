@@ -1,4 +1,5 @@
 import { ArcaneArtId } from '../data/arcaneArts';
+import { CosmeticLook } from '../data/cosmetics';
 import { CompactRingSnapshot, RingEvent, RingInput } from '../domain/ringState';
 import { MatchPhase, MatchPublicState } from '../simulation/matchDirector';
 
@@ -43,6 +44,8 @@ export interface RingAssignment {
   names?: Readonly<Record<number, string>>;
   /** 전투 시작까지 남은 시간(ms) — 이 동안 3-2-1 카운트다운 (없으면 바로 시작) */
   countdownMs?: number;
+  /** 슬롯 → 외형 (없으면 기본 모습) */
+  looks?: Readonly<Record<number, CosmeticLook>>;
 }
 
 /** 관전할 수 있는 링 (내 링 제외) */

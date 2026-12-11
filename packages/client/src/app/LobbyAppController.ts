@@ -6,11 +6,12 @@
 // =============================================================================
 
 import { JobId } from '@augmentia/shared/data/constants';
+import { COSMETICS, CosmeticLook } from '@augmentia/shared/data/cosmetics';
 import { fetchLeaderboard, syncLeaderboard } from '../net/leaderboard';
 import { botDifficultyForRating } from '@augmentia/shared/domain/ranking';
 import { questDayIndex } from '@augmentia/shared/domain/quests';
 import { IMatchTransport, MatchEvent } from '@augmentia/shared/protocol/transport';
-import { LobbyView } from '../ui/LobbyView';
+import { claimableRewardCount, LobbyView } from '../ui/LobbyView';
 import { MatchResultModal } from '../ui/MatchResultModal';
 import { describeError } from '../ui/errorText';
 import { ensureSignedIn, FirebaseConfigInput, initFirebase } from '../net/firebaseClient';
@@ -75,6 +76,10 @@ export class LobbyAppController {
       onUnlockItem: async (target) => this.apply(await this.repo.unlockWithSoulStones(this.uid, target)),
       onChargeFateStone: async () => this.apply(await this.repo.grantFateStone(this.uid)),
       onLoadLeaderboard: () => fetchLeaderboard(),
+      onClaimQuest: async (id) => this.apply(await this.repo.claimQuest(this.uid, id)),
+      onClaimAchievement: async (id) => this.apply(await this.repo.claimAchievement(this.uid, id)),
+      onBuyCosmetic: async (id) => this.apply(await this.repo.purchaseShopCosmetic(this.uid, id)),
+      onRefreshQuests: async () => this.apply(await this.repo.refreshQuests(this.uid)),
     });
     this.result = new MatchResultModal(mount, (doubled, stay) => this.claimResult(doubled, stay));
 
@@ -120,6 +125,7 @@ export class LobbyAppController {
       unlockedEngravings: p.progression.unlockedEngravings,
       fateStones: this.consumedFateStones,
       botDifficulty: botDifficultyForRating(p.stats.rating),
+      myLook: lookOf(p),
     });
   }
 
@@ -134,6 +140,7 @@ export class LobbyAppController {
       playerArt: p.loadout.defaultArtId,
       myName: p.nickname,
       botDifficulty: 'NORMAL',
+      myLook: lookOf(p),
     });
   }
 
@@ -225,6 +232,9 @@ export class LobbyAppController {
       void syncLeaderboard(res.profile);
       if (stay && this.transport) document.body.dataset.matchMode = 'SPECTATOR';
       else this.backToLobby();
+      // 이번 판으로 끝낸 과제 · 업적 안내
+      const n = claimableRewardCount(res.profile);
+      if (n > 0 && !stay) window.setTimeout(() => this.lobby.setToast(`🎁 받을 수 있는 과제 · 업적 보상이 ${n}개 있어요 (📋 탭)`), 300);
       return {
         soulLevelAfter: res.profile.progression.soulLevel,
         masteryLevelAfter: res.profile.progression.jobMastery[s.jobId]?.level ?? 1,
@@ -238,4 +248,14 @@ export class LobbyAppController {
       };
     }
   }
+}
+
+/** 프로필에 저장된 장착 외형 → 전투 화면 외형 (가지고 있는 것만, 무기 스킨은 그 직업 것만) */
+function lookOf(p: UserProfileDoc): CosmeticLook {
+  const c = p.loadout.cosmeticParts;
+  if (!c) return {};
+  const owned = (id: string | null | undefined) => (id && p.progression.ownedCosmetics.includes(id) ? id : null);
+  const weapon = owned(c.weapon) && COSMETICS[c.weapon]?.jobId === p.loadout.selectedJobId ? c.weapon : null;
+  const aura = c.aura !== 'none' && owned(`aura_${c.aura}`) ? c.aura : 'none';
+  return { ...(weapon ? { weapon } : {}), cloak: owned(c.cloak), aura, title: owned(c.title), emblem: owned(c.emblem) };
 }

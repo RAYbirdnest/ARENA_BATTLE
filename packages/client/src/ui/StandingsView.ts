@@ -4,6 +4,7 @@ import { JOBS } from '@augmentia/shared/data/jobs';
 import { MATCH_RULES } from '@augmentia/shared/data/constants';
 import { MatchPublicState } from '@augmentia/shared/simulation/matchDirector';
 import { escapeHtml } from './html';
+import { emblemIcon } from '../engine/rendering/cosmeticLooks';
 
 export class StandingsView {
   private root: HTMLDivElement;
@@ -33,7 +34,7 @@ export class StandingsView {
       <div class="st-title">R${state.round} · 생존 ${state.players.filter((p) => !p.eliminated).length}/${state.players.length}</div>
       ${rows.map((p) => `
         <div class="st-row ${p.slotId === mySlotId ? 'me' : ''} ${p.eliminated ? 'out' : ''}" data-build-slot="${p.slotId}" title="눌러서 빌드 보기">
-          <span class="st-name">${escapeHtml(p.name)}</span>
+          <span class="st-name">${emblemIcon(p.look)}${escapeHtml(p.name)}</span>
           <span class="st-job">${JOBS[p.jobId].name}</span>
           <span class="st-flame"><i style="width:${Math.max(0, (p.lifeFlame / MATCH_RULES.INITIAL_LIFE_FLAME) * 100)}%"></i></span>
           <span class="st-num">${p.eliminated ? `${p.placement}위` : `🔥${p.lifeFlame}`}</span>

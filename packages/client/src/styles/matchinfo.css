@@ -161,3 +161,4 @@ body.input-touch #my-hp { bottom: auto; top: max(50px, calc(env(safe-area-inset-
 @media (max-height: 520px) {
   #build-card:not(.popup) { left: max(10px, env(safe-area-inset-left)); transform: none; width: 260px; top: 52px; animation: none; }
 }
+.bc-title { color: var(--accent-gold); font-size: 11px; margin: -2px 0 4px; }

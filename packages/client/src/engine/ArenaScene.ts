@@ -20,6 +20,11 @@ import { InputController } from '../input/InputController';
 import { canSeePoint, canSeeUnit, fogLiftedAt, inRevealZone, RevealZone, Viewer, visionPolygon, visionProfileFor } from '@augmentia/shared/simulation/vision';
 import { cameraTaus, settings, zoomFactor } from '../settings';
 import { hexToInt, JOB_PALETTES } from './rendering/AssetManifest';
+import { AURA_COLORS, CLOAK_STYLES, CloakStyle, emblemIcon, titleName, WEAPON_STYLES } from './rendering/cosmeticLooks';
+
+/** 무지개 색 (성광 오라 · 오로라 망토) */
+const rainbow = (time: number, speed: number, s = 0.55, v = 1) =>
+  (Phaser.Display.Color.HSVToRGB(((time / speed) % 360) / 360, s, v) as Phaser.Types.Display.ColorObject).color;
 
 export interface ArenaHooks {
   onHudUpdate?: (snap: CompactRingSnapshot, mySlotId: number) => void;
@@ -98,7 +103,7 @@ export class ArenaScene extends Phaser.Scene {
   private unitG!: Phaser.GameObjects.Graphics;
   private fgG!: Phaser.GameObjects.Graphics;
   private uiG!: Phaser.GameObjects.Graphics;
-  private labels = new Map<number, { name: Phaser.GameObjects.Text; status: Phaser.GameObjects.Text }>();
+  private labels = new Map<number, { name: Phaser.GameObjects.Text; status: Phaser.GameObjects.Text; title: Phaser.GameObjects.Text | null }>();
   private bannerEl: HTMLDivElement;
   private bannerTimer = 0;
   private pointerWorld: { x: number; y: number } | null = null;
@@ -990,9 +995,19 @@ export class ArenaScene extends Phaser.Scene {
       if (!visible) {
         label.name.setVisible(false);
         label.status.setVisible(false);
+        label.title?.setVisible(false);
         continue;
       }
       const bodyAlpha = dead ? 0.3 : stealthed ? 0.45 : 1;
+      const look = this.ring?.looks?.[slot];
+
+      // 환생 오라 (발밑 빛 고리)
+      if (look?.aura && look.aura !== 'none' && !dead) {
+        const c = look.aura === 'prismatic' ? rainbow(time, 12) : AURA_COLORS[look.aura];
+        const pulse = 0.5 + 0.5 * Math.sin(time / 260);
+        g.fillStyle(c, (0.1 + 0.06 * pulse) * bodyAlpha).fillCircle(x, y, R + 12);
+        g.lineStyle(2, c, (0.45 + 0.25 * pulse) * bodyAlpha).strokeCircle(x, y, R + 9 + pulse * 2);
+      }
 
       // 대쉬 잔상
       fx.trail.push({ x, y, at: time });
@@ -1013,7 +1028,9 @@ export class ArenaScene extends Phaser.Scene {
 
       // 몸통 · 망토
       const flash = time < fx.flashUntil;
-      g.fillStyle(hexToInt(pal.secondary), bodyAlpha).fillCircle(x - Math.cos(u.facingRad) * 5, y - Math.sin(u.facingRad) * 5, R * 0.95);
+      const cloak = look?.cloak ? CLOAK_STYLES[look.cloak] : undefined;
+      if (cloak) this.drawCloak(g, x, y, u.facingRad, cloak, bodyAlpha, time);
+      else g.fillStyle(hexToInt(pal.secondary), bodyAlpha).fillCircle(x - Math.cos(u.facingRad) * 5, y - Math.sin(u.facingRad) * 5, R * 0.95);
       g.fillStyle(flash ? 0xffffff : hexToInt(pal.primary), bodyAlpha).fillCircle(x, y, R);
       g.lineStyle(2, 0x10121a, bodyAlpha).strokeCircle(x, y, R);
 
@@ -1021,7 +1038,12 @@ export class ArenaScene extends Phaser.Scene {
       const melee = JOBS[job].autoAttack.kind === 'MELEE_ARC';
       const fx2 = x + Math.cos(u.facingRad) * (R + 8);
       const fy2 = y + Math.sin(u.facingRad) * (R + 8);
-      g.lineStyle(4, hexToInt(pal.accent), bodyAlpha).lineBetween(x + Math.cos(u.facingRad) * 6, y + Math.sin(u.facingRad) * 6, fx2, fy2);
+      const ws = look?.weapon ? WEAPON_STYLES[look.weapon] : undefined;
+      const wx = x + Math.cos(u.facingRad) * 6;
+      const wy = y + Math.sin(u.facingRad) * 6;
+      if (ws) g.lineStyle(9, ws.glow, 0.25 * bodyAlpha).lineBetween(wx, wy, fx2, fy2);
+      g.lineStyle(4, ws ? ws.color : hexToInt(pal.accent), bodyAlpha).lineBetween(wx, wy, fx2, fy2);
+      if (ws) g.fillStyle(ws.glow, 0.9 * bodyAlpha).fillCircle(fx2, fy2, 3);
       if (time < fx.swingUntil && melee) {
         const k = 1 - (fx.swingUntil - time) / 140;
         g.lineStyle(3, 0xffffff, 0.8 * (1 - k));
@@ -1051,11 +1073,35 @@ export class ArenaScene extends Phaser.Scene {
       for (let i = 0; i < u.dashCharges; i++) g.fillStyle(0x70a1ff, 1).fillCircle(x - barW / 2 + 3 + i * 7, top + 10, 2.5);
 
       // 내 이름은 숨김 (HP 바 색으로 구분) — 붙어 싸울 때 이름이 겹치지 않게
-      label.name.setVisible(!mine || this.spectating).setPosition(x, top - 3).setAlpha(bodyAlpha);
+      const showName = !mine || this.spectating;
+      label.name.setVisible(showName).setPosition(x, top - 3).setAlpha(bodyAlpha);
+      label.title?.setVisible(showName).setPosition(x, top - 18).setAlpha(bodyAlpha);
       const st = STATUS_LABELS.find(([flag]) => (u.flags & flag) !== 0);
       label.status.setVisible(!!st && !dead).setPosition(x, y + R + 6);
       if (st) label.status.setText(st[1]).setColor(st[2]);
     }
+  }
+
+  /** 망토: 등 뒤로 펄럭이는 천 */
+  private drawCloak(g: Phaser.GameObjects.Graphics, x: number, y: number, facing: number, st: CloakStyle, alpha: number, time: number): void {
+    const R = SIM.UNIT_RADIUS_PX;
+    const back = facing + Math.PI;
+    const flutter = Math.sin(time / 140 + x * 0.013) * 0.12;
+    const px = -Math.sin(facing);
+    const py = Math.cos(facing);
+    const sx = x + Math.cos(back) * R * 0.2;
+    const sy = y + Math.sin(back) * R * 0.2;
+    const len = R * 1.75;
+    const tip = back + flutter;
+    const pts = [
+      { x: sx + px * R * 0.85, y: sy + py * R * 0.85 },
+      { x: x + Math.cos(tip + 0.38) * len, y: y + Math.sin(tip + 0.38) * len },
+      { x: x + Math.cos(tip) * len * 1.05, y: y + Math.sin(tip) * len * 1.05 },
+      { x: x + Math.cos(tip - 0.38) * len, y: y + Math.sin(tip - 0.38) * len },
+      { x: sx - px * R * 0.85, y: sy - py * R * 0.85 },
+    ];
+    g.fillStyle(st.shimmer ? rainbow(time, 30, 0.45, 0.8) : st.main, alpha).fillPoints(pts, true);
+    g.lineStyle(2, st.trim, alpha).strokePoints(pts, true);
   }
 
   private drawAim(): void {
@@ -1078,11 +1124,16 @@ export class ArenaScene extends Phaser.Scene {
   private labelOf(slot: number) {
     let l = this.labels.get(slot);
     if (!l) {
-      const nameText = this.ring?.names?.[slot] ?? (slot === MATCH_RULES.ECHO_SLOT ? '영혼 잔상' : `플레이어 ${slot}`);
+      const look = this.ring?.looks?.[slot];
+      const icon = emblemIcon(look);
+      const baseName = this.ring?.names?.[slot] ?? (slot === MATCH_RULES.ECHO_SLOT ? '영혼 잔상' : `플레이어 ${slot}`);
+      const nameText = icon ? `${icon} ${baseName}` : baseName;
+      const title = titleName(look);
       const style = { fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#ffffff', stroke: '#000000', strokeThickness: 3 };
       l = {
         name: this.add.text(0, 0, nameText, { ...style, color: slot === this.viewSlot ? '#a5d8ff' : '#ffc9c9' }).setOrigin(0.5, 1).setDepth(50),
         status: this.add.text(0, 0, '', { ...style, fontSize: '11px', fontStyle: 'bold' }).setOrigin(0.5, 0).setDepth(50),
+        title: title ? this.add.text(0, 0, `「${title}」`, { ...style, fontSize: '10px', color: '#feca57' }).setOrigin(0.5, 1).setDepth(50) : null,
       };
       this.labels.set(slot, l);
     }
@@ -1093,6 +1144,7 @@ export class ArenaScene extends Phaser.Scene {
     for (const l of this.labels.values()) {
       l.name.destroy();
       l.status.destroy();
+      l.title?.destroy();
     }
     this.labels.clear();
   }

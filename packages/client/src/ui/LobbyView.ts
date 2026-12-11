@@ -12,7 +12,11 @@ import { ARCANE_ARTS, ArcaneArtId, ART_UNLOCK_COST } from '@augmentia/shared/dat
 import { tipAttrs } from './Tooltip';
 import { artTip } from './skillTips';
 import { ENGRAVINGS, ENGRAVING_UNLOCK_COST } from '@augmentia/shared/data/engravings';
-import { COSMETICS, getJobMasteryMilestones } from '@augmentia/shared/data/cosmetics';
+import { COSMETICS, CosmeticSlot, getJobMasteryMilestones } from '@augmentia/shared/data/cosmetics';
+import { nextDailyResetAt, nextWeeklyResetAt, questDayIndex, questWeekIndex, QUESTS_BY_ID, QuestEntry } from '@augmentia/shared/domain/quests';
+import { AchievementCategory, achievementStatuses } from '@augmentia/shared/domain/achievements';
+import { shopPriceOf, shopPriceTierOf, shopRotation } from '@augmentia/shared/data/shop';
+import { AURA_COLORS, CLOAK_STYLES, EMBLEM_ICONS, toCss, WEAPON_STYLES } from '../engine/rendering/cosmeticLooks';
 import {
   calculateRebirthSoulStones,
   getEligiblePromotionJobs,
@@ -20,12 +24,34 @@ import {
   getRequiredSoulExp,
 } from '@augmentia/shared/domain/progression';
 import { DEFAULT_JOB_LOADOUT, JOB_PALETTES } from '../engine/rendering/AssetManifest';
-import { UserProfileDoc } from '../net/UserProfileRepository';
+import { CosmeticPartsLoadout, UserProfileDoc } from '../net/UserProfileRepository';
 import { RANK_TIERS, rankInfo, seasonEndsAt } from '@augmentia/shared/domain/ranking';
 import { BoardData, boardRatingOf, LEADERBOARD_SIZE } from '../net/leaderboard';
 import { describeError } from './errorText';
 
-export type LobbyTab = 'PLAY' | 'REBIRTH' | 'MASTERY' | 'SANCTUARY' | 'RANKING';
+export type LobbyTab = 'PLAY' | 'REBIRTH' | 'MASTERY' | 'QUESTS' | 'SHOP' | 'SANCTUARY' | 'RANKING';
+
+const ACH_CATEGORY_LABEL: Record<AchievementCategory, string> = { PLAY: '🎮 플레이', VICTORY: '🏅 승리', GROWTH: '🌱 성장', COLLECTION: '📚 수집' };
+const SLOT_LABEL: Partial<Record<CosmeticSlot, string>> = { cloak: '망토', title: '칭호', emblem: '문장', weapon: '무기 스킨', aura: '오라' };
+const TIER_LABEL = { COMMON: '일반', RARE: '희귀', EPIC: '영웅' } as const;
+
+/** 남은 시간 "3일 4시간" · "5시간 12분" · "8분" */
+function fmtRemain(ms: number): string {
+  const m = Math.max(0, Math.floor(ms / 60000));
+  const d = Math.floor(m / 1440);
+  const h = Math.floor((m % 1440) / 60);
+  if (d > 0) return `${d}일 ${h}시간`;
+  if (h > 0) return `${h}시간 ${m % 60}분`;
+  return `${m % 60}분`;
+}
+
+/** 받을 수 있는 과제 · 업적 수 (탭 알림 · 매치 뒤 안내) */
+export function claimableRewardCount(p: UserProfileDoc): number {
+  const q = p.quests ? [...p.quests.daily, ...p.quests.weekly] : [];
+  const quests = q.filter((e) => !e.claimed && e.progress >= (QUESTS_BY_ID[e.id]?.target ?? Infinity)).length;
+  const achs = achievementStatuses(p).filter((a) => a.done && !a.claimed).length;
+  return quests + achs;
+}
 
 const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -36,8 +62,13 @@ export interface LobbyCallbacks {
   onSaveLoadout: (loadout: {
     selectedJobId: JobId;
     defaultArtId: ArcaneArtId;
-    cosmeticParts: { body: string; weapon: string; cloak: string | null; aura: 'none' | 'silver' | 'gold' | 'prismatic' };
+    cosmeticParts: CosmeticPartsLoadout;
   }) => Promise<void>;
+  onClaimQuest: (questId: string) => Promise<void>;
+  onClaimAchievement: (achievementId: string) => Promise<void>;
+  onBuyCosmetic: (cosmeticId: string) => Promise<void>;
+  /** 날짜 · 주가 바뀌었으면 과제 교체 */
+  onRefreshQuests: () => Promise<void>;
   onPerformRebirth: (chosenPromotionJob?: RebirthJobId) => Promise<void>;
   onClaimMilestone: (jobId: JobId, level: 2 | 3 | 4 | 5 | 7 | 10) => Promise<void>;
   onUnlockItem: (target: { kind: 'ART'; id: ArcaneArtId } | { kind: 'ENGRAVING'; id: string }) => Promise<void>;
@@ -101,16 +132,18 @@ export class LobbyView {
     }
   }
 
-  private getCurrentCosmeticParts(p: UserProfileDoc) {
+  private getCurrentCosmeticParts(p: UserProfileDoc): CosmeticPartsLoadout {
     const def = DEFAULT_JOB_LOADOUT[p.loadout.selectedJobId];
-    const saved = (p.loadout as unknown as {
-      cosmeticParts?: { body: string; weapon: string; cloak: string | null; aura: 'none' | 'silver' | 'gold' | 'prismatic' };
-    }).cosmeticParts;
+    const saved = p.loadout.cosmeticParts;
+    const owned = (id: string | null | undefined) => (id && p.progression.ownedCosmetics.includes(id) ? id : null);
     return {
       body: saved?.body ?? def.body,
       weapon: saved?.weapon ?? def.weapon,
       cloak: saved?.cloak !== undefined ? saved.cloak : def.cloak,
       aura: saved?.aura ?? def.aura,
+      // 칭호 · 문장은 직업을 바꾸거나 비술을 바꿔도 유지 (가지고 있는 것만)
+      title: owned(saved?.title),
+      emblem: owned(saved?.emblem),
     };
   }
 
@@ -133,12 +166,19 @@ export class LobbyView {
       return acc + ready;
     }, 0);
 
+    const rewardCount = claimableRewardCount(p);
+
     this.root.innerHTML = `
       <header class="lb-header">
         <div class="lb-profile">
           <div class="lb-name-row">
             <span class="lb-rebirth-badge">${p.progression.rebirthCount}차 환생</span>
-            <strong class="lb-nickname">${p.nickname}</strong>
+            ${(() => {
+              const parts = this.getCurrentCosmeticParts(p);
+              const icon = parts.emblem ? EMBLEM_ICONS[parts.emblem] ?? '' : '';
+              const title = parts.title ? COSMETICS[parts.title]?.name : '';
+              return `${icon ? `<span class="lb-emblem" title="${escHtml(COSMETICS[parts.emblem ?? '']?.name ?? '')}">${icon}</span>` : ''}<strong class="lb-nickname">${escHtml(p.nickname)}</strong>${title ? `<span class="lb-title">「${escHtml(title)}」</span>` : ''}`;
+            })()}
             <button id="lb-edit-name" class="lb-mini-btn">이름 변경</button>
             <button class="lb-mini-btn" data-open-settings title="소리 · 카메라 · 조작 옵션">⚙️ 옵션</button>
           </div>
@@ -166,6 +206,10 @@ export class LobbyView {
         <button class="lb-tab ${this.activeTab === 'MASTERY' ? 'active' : ''}" data-tab="MASTERY">
           🎖️ 숙련도 · 외형 ${claimableCount > 0 ? `<span class="lb-dot">${claimableCount}</span>` : ''}
         </button>
+        <button class="lb-tab ${this.activeTab === 'QUESTS' ? 'active' : ''}" data-tab="QUESTS">
+          📋 과제 · 업적 ${rewardCount > 0 ? `<span class="lb-dot">${rewardCount}</span>` : ''}
+        </button>
+        <button class="lb-tab ${this.activeTab === 'SHOP' ? 'active' : ''}" data-tab="SHOP">🛒 상점</button>
         <button class="lb-tab ${this.activeTab === 'SANCTUARY' ? 'active' : ''}" data-tab="SANCTUARY">📜 성소 해금</button>
         <button class="lb-tab ${this.activeTab === 'RANKING' ? 'active' : ''}" data-tab="RANKING">🏆 랭킹</button>
       </nav>
@@ -174,6 +218,8 @@ export class LobbyView {
         ${this.activeTab === 'PLAY' ? this.renderPlayTab(p) : ''}
         ${this.activeTab === 'REBIRTH' ? this.renderRebirthTab(p, canRebirth) : ''}
         ${this.activeTab === 'MASTERY' ? this.renderMasteryTab(p) : ''}
+        ${this.activeTab === 'QUESTS' ? this.renderQuestsTab(p) : ''}
+        ${this.activeTab === 'SHOP' ? this.renderShopTab(p) : ''}
         ${this.activeTab === 'SANCTUARY' ? this.renderSanctuaryTab(p) : ''}
         ${this.activeTab === 'RANKING' ? this.renderRankingTab(p) : ''}
       </main>
@@ -338,6 +384,7 @@ export class LobbyView {
     const ownedAuras = Object.values(COSMETICS).filter(
       (c) => c.slot === 'aura' && p.progression.ownedCosmetics.includes(c.id)
     );
+    const ownedOf = (slot: CosmeticSlot) => Object.values(COSMETICS).filter((c) => c.slot === slot && p.progression.ownedCosmetics.includes(c.id));
 
     return `
       <section class="lb-mastery-grid">
@@ -405,7 +452,24 @@ export class LobbyView {
             </select>
           </div>
 
+          <div class="cos-group">
+            <label>칭호 (이름 위에 표시)</label>
+            <select id="cos-title">
+              <option value="">없음</option>
+              ${ownedOf('title').map((c) => `<option value="${c.id}" ${parts.title === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}
+            </select>
+          </div>
+
+          <div class="cos-group">
+            <label>문장 (이름 앞 아이콘)</label>
+            <select id="cos-emblem">
+              <option value="">없음</option>
+              ${ownedOf('emblem').map((c) => `<option value="${c.id}" ${parts.emblem === c.id ? 'selected' : ''}>${EMBLEM_ICONS[c.id] ?? ''} ${c.name}</option>`).join('')}
+            </select>
+          </div>
+
           <button id="lb-save-cosmetics" class="lb-cta">외형 저장</button>
+          <small class="cos-hint">외형은 전투 화면에서 모두에게 보여요 (능력치와 무관). 더 얻으려면 숙련도 · 업적 · 🛒 상점</small>
         </aside>
       </section>
     `;
@@ -426,6 +490,100 @@ export class LobbyView {
       this.boardState = 'error';
     }
     this.render();
+  }
+
+  private renderQuestsTab(p: UserProfileDoc): string {
+    const now = Date.now();
+    const questRow = (e: QuestEntry) => {
+      const def = QUESTS_BY_ID[e.id];
+      if (!def) return '';
+      const done = e.progress >= def.target;
+      const pct = Math.min(100, Math.round((e.progress / def.target) * 100));
+      return `
+        <div class="qa-row ${e.claimed ? 'claimed' : done ? 'ready' : ''}">
+          <div class="qa-main">
+            <div class="qa-name">${def.name}</div>
+            <div class="qa-prog"><div class="lb-bar"><div class="lb-bar-fill mastery" style="width:${pct}%"></div></div><small>${Math.min(e.progress, def.target)}/${def.target}</small></div>
+          </div>
+          <span class="qa-reward">💎${def.rewardSoulStones}</span>
+          ${e.claimed ? '<span class="ms-done">✓ 받음</span>'
+            : done ? `<button class="lb-mini-btn claim" data-claim-quest="${def.id}">받기</button>`
+            : '<span class="ms-lock">진행 중</span>'}
+        </div>`;
+    };
+    const q = p.quests;
+    const statuses = achievementStatuses(p);
+    const cats: AchievementCategory[] = ['PLAY', 'VICTORY', 'GROWTH', 'COLLECTION'];
+    const achRows = (cat: AchievementCategory) => statuses.filter((a) => a.def.category === cat).map((a) => {
+      const cos = a.def.rewardCosmeticId ? ` <span class="qa-cos">+ 칭호 「${COSMETICS[a.def.rewardCosmeticId]?.name ?? ''}」</span>` : '';
+      return `
+        <div class="qa-row ${a.claimed ? 'claimed' : a.done ? 'ready' : ''}">
+          <div class="qa-main">
+            <div class="qa-name">${a.def.name} <small>${a.def.desc}</small></div>
+            <div class="qa-prog"><div class="lb-bar"><div class="lb-bar-fill soul" style="width:${Math.round(a.progress * 100)}%"></div></div><small>${Math.min(a.current, a.def.target)}/${a.def.target}</small></div>
+          </div>
+          <span class="qa-reward">💎${a.def.rewardSoulStones}${cos}</span>
+          ${a.claimed ? '<span class="ms-done">✓ 받음</span>'
+            : a.done ? `<button class="lb-mini-btn claim" data-claim-ach="${a.def.id}">받기</button>`
+            : '<span class="ms-lock">진행 중</span>'}
+        </div>`;
+    }).join('');
+    const total = claimableRewardCount(p);
+    const achDone = statuses.filter((a) => a.claimed).length;
+    return `
+      <section class="qa-wrap">
+        ${total > 0 ? `<button id="lb-claim-all" class="lb-cta qa-claim-all">🎁 받을 수 있는 보상 ${total}개 모두 받기</button>` : ''}
+        <div class="qa-cols">
+          <div>
+            <h3>📅 일일 과제 <small>초기화까지 ${fmtRemain(nextDailyResetAt(now) - now)}</small></h3>
+            ${q ? q.daily.map(questRow).join('') : '<div class="ms-lock">과제를 불러오지 못했어요</div>'}
+            <h3 style="margin-top:14px;">🗓️ 주간 과제 <small>초기화까지 ${fmtRemain(nextWeeklyResetAt(now) - now)}</small></h3>
+            ${q ? q.weekly.map(questRow).join('') : ''}
+            <p class="qa-hint">과제는 8인 아레나를 끝내면 진행돼요 (연습전은 제외). 한국 시간 자정 · 월요일에 바뀌어요.</p>
+          </div>
+          <div>
+            <h3>🏆 업적 <small>${achDone}/${statuses.length} 달성</small></h3>
+            ${cats.map((c) => `<div class="qa-cat">${ACH_CATEGORY_LABEL[c]}</div>${achRows(c)}`).join('')}
+          </div>
+        </div>
+      </section>`;
+  }
+
+  private renderShopTab(p: UserProfileDoc): string {
+    const now = Date.now();
+    const items = shopRotation(questWeekIndex(now));
+    const swatch = (id: string) => {
+      const c = COSMETICS[id];
+      if (!c) return '';
+      if (c.slot === 'cloak') {
+        const st = CLOAK_STYLES[id];
+        const bg = st?.shimmer ? 'linear-gradient(135deg,#20bf6b,#4b7bec,#a29bfe,#ff6b81)' : toCss(st?.main ?? 0x555555);
+        return `<div class="shop-swatch cloak" style="background:${bg};border-color:${toCss(st?.trim ?? 0x999999)}"></div>`;
+      }
+      if (c.slot === 'emblem') return `<div class="shop-swatch icon">${EMBLEM_ICONS[id] ?? '✦'}</div>`;
+      return `<div class="shop-swatch title">「${escHtml(c.name)}」</div>`;
+    };
+    return `
+      <section class="shop-wrap">
+        <h3>🛒 외형 상점 <small>이번 주 진열 · 바뀌기까지 ${fmtRemain(nextWeeklyResetAt(now) - now)}</small></h3>
+        <p class="qa-hint">영혼석으로 외형만 팔아요 (능력치와 무관). 산 외형은 🎖️ 숙련도 · 외형 탭에서 장착해요. 보유 💎${p.economy.soulStones}</p>
+        <div class="shop-grid">
+          ${items.map((c) => {
+            const owned = p.progression.ownedCosmetics.includes(c.id);
+            const price = shopPriceOf(c.id) ?? 0;
+            const tier = shopPriceTierOf(c.id) ?? 'COMMON';
+            const afford = p.economy.soulStones >= price;
+            return `
+              <div class="shop-card tier-${tier.toLowerCase()} ${owned ? 'owned' : ''}">
+                ${swatch(c.id)}
+                <div class="shop-name">${escHtml(c.name)}</div>
+                <div class="shop-meta">${SLOT_LABEL[c.slot] ?? c.slot} · ${TIER_LABEL[tier]}</div>
+                ${owned ? '<span class="ms-done">✓ 보유 중</span>'
+                  : `<button class="lb-mini-btn ${afford ? 'claim' : ''}" data-buy-cos="${c.id}" ${afford ? '' : 'disabled title="영혼석이 부족해요"'}>💎 ${price}</button>`}
+              </div>`;
+          }).join('')}
+        </div>
+      </section>`;
   }
 
   private renderRankingTab(p: UserProfileDoc): string {
@@ -557,13 +715,16 @@ export class LobbyView {
     ctx.fillRect(8, 25, 16, 4);
 
     if (parts.aura !== 'none') {
-      ctx.strokeStyle = parts.aura === 'silver' ? '#ced6e0' : parts.aura === 'gold' ? '#feca57' : '#a29bfe';
+      ctx.strokeStyle = toCss(AURA_COLORS[parts.aura]);
       ctx.lineWidth = 1.5;
       ctx.strokeRect(5, 21, 22, 7);
     }
 
     if (parts.cloak) {
-      ctx.fillStyle = pal.secondary;
+      const st = CLOAK_STYLES[parts.cloak];
+      ctx.fillStyle = st ? toCss(st.trim) : pal.secondary;
+      ctx.fillRect(6, 12, 10, 14);
+      ctx.fillStyle = st ? toCss(st.main) : pal.secondary;
       ctx.fillRect(7, 13, 8, 12);
     }
 
@@ -575,7 +736,12 @@ export class LobbyView {
     ctx.fillRect(11, 5, 10, 8);
     ctx.fillStyle = pal.primary;
     ctx.fillRect(10, 4, 12, 3);
-    ctx.fillStyle = pal.accent;
+    const ws = WEAPON_STYLES[parts.weapon];
+    if (ws) {
+      ctx.fillStyle = toCss(ws.glow);
+      ctx.fillRect(21, 10, 7, 13);
+    }
+    ctx.fillStyle = ws ? toCss(ws.color) : pal.accent;
     ctx.fillRect(22, 11, 5, 11);
 
     ctx.restore();
@@ -587,6 +753,11 @@ export class LobbyView {
         this.activeTab = btn.dataset.tab as LobbyTab;
         this.render();
         if (this.activeTab === 'RANKING') void this.loadBoard(false);
+        // 날짜가 바뀐 채로 로비에 머물렀으면 과제 교체
+        const q = this.profile?.quests;
+        if (this.activeTab === 'QUESTS' && (!q || q.day !== questDayIndex(Date.now()) || q.week !== questWeekIndex(Date.now()))) {
+          void this.safe(() => this.cb.onRefreshQuests());
+        }
       };
     });
 
@@ -695,12 +866,58 @@ export class LobbyView {
       };
     });
 
+    this.root.querySelectorAll<HTMLButtonElement>('[data-claim-quest]').forEach((btn) => {
+      btn.onclick = async () => {
+        const def = QUESTS_BY_ID[btn.dataset.claimQuest!];
+        btn.disabled = true;
+        if (await this.safe(() => this.cb.onClaimQuest(btn.dataset.claimQuest!))) this.setToast(`💎 영혼석 +${def?.rewardSoulStones ?? 0}`);
+      };
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-claim-ach]').forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        const st = achievementStatuses(p).find((a) => a.def.id === btn.dataset.claimAch);
+        if (await this.safe(() => this.cb.onClaimAchievement(btn.dataset.claimAch!))) {
+          const cos = st?.def.rewardCosmeticId ? ` · 칭호 「${COSMETICS[st.def.rewardCosmeticId]?.name ?? ''}」` : '';
+          this.setToast(`🏅 ${st?.def.name ?? '업적'} — 💎 +${st?.def.rewardSoulStones ?? 0}${cos}`);
+        }
+      };
+    });
+    const claimAllBtn = this.root.querySelector<HTMLButtonElement>('#lb-claim-all');
+    if (claimAllBtn) {
+      claimAllBtn.onclick = async () => {
+        claimAllBtn.disabled = true;
+        const before = p.economy.soulStones;
+        const quests = p.quests ? [...p.quests.daily, ...p.quests.weekly] : [];
+        const ok = await this.safe(async () => {
+          for (const e of quests) {
+            if (!e.claimed && e.progress >= (QUESTS_BY_ID[e.id]?.target ?? Infinity)) await this.cb.onClaimQuest(e.id);
+          }
+          for (const a of achievementStatuses(p)) if (a.done && !a.claimed) await this.cb.onClaimAchievement(a.def.id);
+        });
+        const after = this.profile?.economy.soulStones ?? before;
+        if (ok) this.setToast(`모두 받았어요 — 💎 +${after - before}`);
+      };
+    }
+    this.root.querySelectorAll<HTMLButtonElement>('[data-buy-cos]').forEach((btn) => {
+      btn.onclick = async () => {
+        const id = btn.dataset.buyCos!;
+        const c = COSMETICS[id];
+        const price = shopPriceOf(id) ?? 0;
+        if (!c || !window.confirm(`「${c.name}」을(를) 영혼석 ${price}개로 살까요?`)) return;
+        btn.disabled = true;
+        if (await this.safe(() => this.cb.onBuyCosmetic(id))) this.setToast(`구매 완료! 🎖️ 숙련도 · 외형 탭에서 장착하세요`);
+      };
+    });
+
     const saveCosBtn = this.root.querySelector<HTMLButtonElement>('#lb-save-cosmetics');
     if (saveCosBtn) {
       saveCosBtn.onclick = async () => {
         const weapon = this.root.querySelector<HTMLSelectElement>('#cos-weapon')!.value;
         const cloakVal = this.root.querySelector<HTMLSelectElement>('#cos-cloak')!.value;
         const aura = this.root.querySelector<HTMLSelectElement>('#cos-aura')!.value as 'none' | 'silver' | 'gold' | 'prismatic';
+        const title = this.root.querySelector<HTMLSelectElement>('#cos-title')?.value || null;
+        const emblem = this.root.querySelector<HTMLSelectElement>('#cos-emblem')?.value || null;
         const saved = await this.safe(() => this.cb.onSaveLoadout({
           selectedJobId: p.loadout.selectedJobId,
           defaultArtId: p.loadout.defaultArtId,
@@ -709,6 +926,8 @@ export class LobbyView {
             weapon,
             cloak: cloakVal || null,
             aura,
+            title,
+            emblem,
           },
         }));
         if (saved) this.setToast('외형이 저장되었습니다.');

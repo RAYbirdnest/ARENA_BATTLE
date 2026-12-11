@@ -28,6 +28,8 @@ import { BotBrain, BotDifficulty } from '@augmentia/shared/simulation/botControl
 import { MatchDirector, MatchPublicState, Pairing } from '@augmentia/shared/simulation/matchDirector';
 import { RingSimulator } from '@augmentia/shared/simulation/ringSimulator';
 import type { CompactRingSnapshot } from '@augmentia/shared/domain/ringState';
+import type { CosmeticLook } from '@augmentia/shared/data/cosmetics';
+import { randomBotLook } from '../engine/rendering/cosmeticLooks';
 
 export interface LocalTournamentOptions {
   myName: string;
@@ -39,6 +41,8 @@ export interface LocalTournamentOptions {
   fateStones: number;
   botDifficulty: BotDifficulty;
   seed?: number;
+  /** 내 외형 (전투 화면 표시) */
+  myLook?: CosmeticLook;
 }
 
 export interface LocalDuelOptions {
@@ -50,6 +54,7 @@ export interface LocalDuelOptions {
   round?: number;
   botDifficulty?: BotDifficulty;
   myName?: string;
+  myLook?: CosmeticLook;
 }
 
 const BOT_NAMES = [
@@ -111,6 +116,8 @@ export class LocalBotTransport implements IMatchTransport {
   private matchEnded = false;
   private duelOpts: LocalDuelOptions | null = null;
   private duelRestartAt = 0;
+  /** 연습전 외형 (토너먼트는 매치 상태의 선수 외형) */
+  private duelLooks: Record<number, CosmeticLook> = {};
   /** 이 시각 전에는 링을 진행하지 않는다 (카운트다운) */
   private combatStartAt = 0;
   /** 탭이 숨겨진 시각 (0이면 진행 중). 로컬 게임은 탭을 내리면 멈춘다 */
@@ -140,18 +147,23 @@ export class LocalBotTransport implements IMatchTransport {
         {
           slotId: 0, uid: null, name: opts.myName, isBot: false, jobId: opts.myJob, artId: opts.myArt,
           unlockedArts: opts.unlockedArts, unlockedEngravings: opts.unlockedEngravings, fateStones: opts.fateStones,
+          ...(opts.myLook ? { look: opts.myLook } : {}),
         },
-        ...Array.from({ length: MATCH_RULES.MAX_PLAYERS - 1 }, (_, i) => ({
-          slotId: i + 1,
-          uid: null,
-          name: names[i] ?? `봇${i + 1}`,
-          isBot: true,
-          jobId: pickOne(rng, JOB_IDS) ?? 'vanguard',
-          artId: pickOne(rng, DEFAULT_ART_IDS) ?? 'blink',
-          unlockedArts: [...DEFAULT_ART_IDS],
-          unlockedEngravings: [],
-          fateStones: 0,
-        })),
+        ...Array.from({ length: MATCH_RULES.MAX_PLAYERS - 1 }, (_, i) => {
+          const jobId = pickOne(rng, JOB_IDS) ?? 'vanguard';
+          return {
+            slotId: i + 1,
+            uid: null,
+            name: names[i] ?? `봇${i + 1}`,
+            isBot: true,
+            jobId,
+            artId: pickOne(rng, DEFAULT_ART_IDS) ?? 'blink',
+            unlockedArts: [...DEFAULT_ART_IDS],
+            unlockedEngravings: [],
+            fateStones: 0,
+            look: randomBotLook(rng, jobId),
+          };
+        }),
       ],
     });
     this.connEm.emit('CONNECTED');
@@ -190,6 +202,7 @@ export class LocalBotTransport implements IMatchTransport {
       ],
     });
     this.ring = { sim, pairing: null, mySlot: 0, oppSlot: 1, bot: new BotBrain(1, seed, o.botDifficulty ?? 'NORMAL'), reported: false };
+    this.duelLooks = { 0: o.myLook ?? {}, 1: randomBotLook(this.seedRng, botJob) };
     this.latestInput = createIdleInput(this.latestInput.seq);
     this.combatStartAt = Date.now() + COUNTDOWN_MS;
     this.emitRingStart({ 0: o.myName ?? '나', 1: `연습 상대 (${this.duelCount}전)` });
@@ -265,7 +278,20 @@ export class LocalBotTransport implements IMatchTransport {
   private assignmentOf(w: WatchRing): RingAssignment {
     const st = w.sim.state;
     const countdownMs = Math.max(0, this.combatStartAt - Date.now());
-    return { ringId: st.ringId, round: st.round, arenaId: st.arenaId, slots: st.slots, vsAi: true, names: w.names, ...(countdownMs > 0 ? { countdownMs } : {}) };
+    return {
+      ringId: st.ringId, round: st.round, arenaId: st.arenaId, slots: st.slots, vsAi: true, names: w.names,
+      looks: this.looksOf(st.slots), ...(countdownMs > 0 ? { countdownMs } : {}),
+    };
+  }
+
+  /** 링 두 선수의 외형 (영혼 잔상은 기본 모습) */
+  private looksOf(slots: readonly number[]): Record<number, CosmeticLook> {
+    const out: Record<number, CosmeticLook> = {};
+    for (const slot of slots) {
+      const look = this.director?.player(slot)?.look;
+      if (look) out[slot] = look;
+    }
+    return out;
   }
 
   /** 보고 있는 판이 끝났으면 진행 중인 다른 판으로 */
@@ -497,6 +523,7 @@ export class LocalBotTransport implements IMatchTransport {
       vsAi: true,
       names,
       countdownMs: Math.max(0, this.combatStartAt - Date.now()),
+      looks: this.mode === 'DUEL' ? this.duelLooks : this.looksOf(r.sim.state.slots),
     };
     this.eventEm.emit({ type: 'RING_START', ring });
     this.snapEm.emit(r.sim.snapshot(true));

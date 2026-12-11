@@ -10,6 +10,15 @@ export interface CosmeticItemDef {
   sourceLabel: string;
 }
 
+/** 전투 화면에 보이는 외형 (무기 스킨 · 망토 · 환생 오라 · 칭호 · 문장). 전투력과 무관 */
+export interface CosmeticLook {
+  weapon?: string;
+  cloak?: string | null;
+  aura?: 'none' | 'silver' | 'gold' | 'prismatic';
+  title?: string | null;
+  emblem?: string | null;
+}
+
 export interface MasteryMilestoneDef {
   level: 2 | 3 | 4 | 5 | 7 | 10;
   label: string;

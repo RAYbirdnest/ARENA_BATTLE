@@ -1,5 +1,6 @@
 import { JobId, MATCH_RULES } from '../data/constants';
 import { ArcaneArtId } from '../data/arcaneArts';
+import type { CosmeticLook } from '../data/cosmetics';
 import { ENGRAVINGS } from '../data/engravings';
 import { RELICS } from '../data/relics';
 import { JOBS, JOB_IDS } from '../data/jobs';
@@ -70,6 +71,8 @@ export interface TournamentPlayer {
   armory: string[];
   /** 정비 상점 무구 진열대 (라운드마다 새로 뽑음, 산 무구는 빠진다). RTDB는 빈 배열을 지우므로 선택 필드 */
   armoryShop?: string[];
+  /** 장착 외형 (화면 표시용) */
+  look?: CosmeticLook;
   mythicRelic: string | null;
   scrolls: string[];
   /** 성광 없이 스크롤을 산 횟수 */
@@ -126,6 +129,8 @@ export interface PlayerSeed {
   unlockedEngravings: string[];
   /** 로비에서 투입한 운명석 (리롤 주사위에 더해짐) */
   fateStones: number;
+  /** 장착 외형 (화면 표시용, 전투력과 무관) */
+  look?: CosmeticLook;
 }
 
 /** 영혼 잔상(홀수 인원일 때 상대) 빌드 */
@@ -193,6 +198,7 @@ export class MatchDirector {
       eliminated: false, placement: 0, ready: false,
       engravings: [], armory: [], mythicRelic: null, scrolls: [], scrollPity: 0, activeDraft: null,
       roundWins: 0, loseStreak: 0, connected: true, lastOpponentSlot: -1,
+      ...(p.look ? { look: { ...p.look } } : {}),
     }));
     const state: MatchPublicState = {
       matchId: opts.matchId, phase: 'LOBBY', round: 0, phaseEndsAt: opts.nowMs, isMythicResonance: false,

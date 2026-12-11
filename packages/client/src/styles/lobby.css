@@ -455,3 +455,51 @@
   .rk-grid { grid-template-columns: 1fr; }
   .rk-table td:nth-child(3), .rk-table th:nth-child(3) { display: none; }
 }
+
+/* ---------------------------------------------------------------- 칭호 · 문장 (헤더) */
+.lb-title { color: var(--accent-gold); font-size: 12px; margin-left: 4px; }
+.lb-emblem { font-size: 16px; margin-right: 2px; }
+.cos-hint { display: block; margin-top: 8px; color: var(--text-muted); font-size: 11px; line-height: 1.4; }
+
+/* ---------------------------------------------------------------- 과제 · 업적 */
+.qa-wrap h3 { font-size: 15px; margin: 4px 0 8px; }
+.qa-wrap h3 small, .shop-wrap h3 small { color: var(--text-muted); font-weight: normal; font-size: 12px; margin-left: 6px; }
+.qa-cols { display: grid; grid-template-columns: 1fr 1.2fr; gap: 18px; align-items: start; }
+.qa-claim-all { width: 100%; margin-bottom: 12px; }
+.qa-row {
+  display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center;
+  background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px;
+  padding: 8px 10px; margin-bottom: 6px; font-size: 13px;
+}
+.qa-row.ready { border-color: var(--accent-gold); box-shadow: 0 0 0 1px rgba(254, 202, 87, 0.25) inset; }
+.qa-row.claimed { opacity: 0.55; }
+.qa-name small { color: var(--text-muted); margin-left: 4px; }
+.qa-prog { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.qa-prog .lb-bar { flex: 1; height: 6px; }
+.qa-prog small { color: var(--text-muted); font-size: 11px; min-width: 42px; text-align: right; }
+.qa-reward { font-size: 12px; color: var(--text-sub); white-space: nowrap; }
+.qa-cos { color: var(--accent-gold); }
+.qa-cat { margin: 10px 0 6px; font-size: 12px; color: var(--text-muted); font-weight: bold; }
+.qa-hint { color: var(--text-muted); font-size: 11px; margin: 6px 0 10px; line-height: 1.4; }
+
+/* ---------------------------------------------------------------- 상점 */
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.shop-card {
+  background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 10px;
+  padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
+}
+.shop-card.tier-rare { border-color: #4b7bec; }
+.shop-card.tier-epic { border-color: var(--accent-mythic); box-shadow: 0 0 10px rgba(162, 155, 254, 0.25); }
+.shop-card.owned { opacity: 0.6; }
+.shop-swatch { width: 64px; height: 64px; border-radius: 10px; display: flex; align-items: center; justify-content: center; }
+.shop-swatch.cloak { border: 3px solid; clip-path: polygon(18% 0, 82% 0, 100% 100%, 50% 88%, 0 100%); border-radius: 0; }
+.shop-swatch.icon { font-size: 36px; background: var(--bg-sub); }
+.shop-swatch.title { font-size: 12px; color: var(--accent-gold); background: var(--bg-sub); padding: 4px; width: 100%; height: 64px; }
+.shop-name { font-weight: bold; font-size: 13px; }
+.shop-meta { font-size: 11px; color: var(--text-muted); }
+
+@media (max-width: 780px) {
+  .qa-cols { grid-template-columns: 1fr; }
+  .qa-row { grid-template-columns: 1fr auto; }
+  .qa-reward { grid-column: 1; grid-row: 2; }
+}

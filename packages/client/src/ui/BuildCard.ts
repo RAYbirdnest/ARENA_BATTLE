@@ -14,6 +14,7 @@ import { MatchPublicState } from '@augmentia/shared/simulation/matchDirector';
 import { escapeHtml } from './html';
 import { tipAttrs } from './Tooltip';
 import { relicTip } from './skillTips';
+import { emblemIcon, titleName } from '../engine/rendering/cosmeticLooks';
 
 export class BuildCard {
   private root: HTMLDivElement;
@@ -78,7 +79,8 @@ export class BuildCard {
     const line = (label: string, items: string[]) => `<div class="bc-line"><b>${label}</b>${items.length ? items.join('') : '<span class="bc-none">없음</span>'}</div>`;
     return `
       <div class="bc-head"><span class="bc-tag">${heading}</span>${close}</div>
-      <div class="bc-name">${escapeHtml(p.name)}${p.eliminated ? ` <small>(${p.placement}위 탈락)</small>` : ''}</div>
+      <div class="bc-name">${emblemIcon(p.look)} ${escapeHtml(p.name)}${p.eliminated ? ` <small>(${p.placement}위 탈락)</small>` : ''}</div>
+      ${titleName(p.look) ? `<div class="bc-title">「${escapeHtml(titleName(p.look) ?? '')}」</div>` : ''}
       <div class="bc-sub">${JOBS[p.jobId].name} · 비술 ${ARCANE_ARTS[p.artId]?.name ?? p.artId} · 🔥${p.lifeFlame} · ${p.roundWins}승</div>
       ${line('각인', engs)}
       ${line('무구', [...relics, ...mythic])}
