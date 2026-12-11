@@ -411,3 +411,204 @@ body:not(.in-match) #maint-match-banner {
   opacity: 0.6;
   cursor: default;
 }
+
+/* ---------------------------------------------------------------- 모바일 버튼 배치 (ControlLayout.ts) */
+.m-btn,
+#mobile-joy-zone,
+#mobile-attack {
+  opacity: var(--ctrl-alpha, 1);
+}
+
+/* 따라오는 조이스틱: 화면 왼쪽 아래 넓은 영역에서 누른 자리에 조이스틱 */
+#mobile-joy-area {
+  display: none;
+}
+
+body.joy-floating #mobile-joy-area {
+  display: block;
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 50vw;
+  top: max(96px, calc(env(safe-area-inset-top) + 86px));
+  z-index: 9;
+  touch-action: none;
+}
+
+#mobile-joy-zone.floating-on {
+  opacity: 1;
+}
+
+.set-note {
+  display: block;
+  color: var(--text-muted);
+  font-size: 11px;
+  margin-top: -2px;
+}
+
+/* 편집 중: 로비에서도 모바일 버튼을 보여 주고 어두운 판 위로 올린다 */
+html body.ctrl-edit #mobile-controls {
+  display: block !important;
+}
+
+html body.ctrl-edit #mobile-attack-wrap {
+  display: flex !important;
+}
+
+html body.ctrl-edit .m-autofire {
+  display: flex !important;
+}
+
+html body.ctrl-edit #mobile-joy-zone,
+html body.ctrl-edit #mobile-buttons,
+html body.ctrl-edit #mobile-attack-wrap {
+  z-index: 97;
+}
+
+html body.ctrl-edit #mobile-joy-area {
+  display: none;
+}
+
+#ctrl-editor {
+  display: none;
+}
+
+/* 편집기 자체는 쌓임 맥락을 만들지 않아야 손잡이(98)가 버튼(97) 위에 온다. 어두운 판은 ::before(94) */
+body.ctrl-edit #ctrl-editor {
+  display: block;
+}
+
+body.ctrl-edit #ctrl-editor::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 94;
+  background: rgba(8, 10, 16, 0.72);
+  touch-action: none;
+}
+
+.ce-panel {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 99;
+  width: min(440px, calc(100vw - 20px));
+  max-height: 46vh;
+  overflow-y: auto;
+  background: var(--bg-card);
+  border: 1px solid var(--accent-sky);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  touch-action: auto;
+}
+
+.ce-title {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.ce-title small,
+.ce-row small {
+  color: var(--text-muted);
+  font-weight: 400;
+  margin-left: 6px;
+  font-size: 11px;
+}
+
+.ce-row small {
+  display: block;
+  margin-left: 0;
+}
+
+.ce-hint {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.ce-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 12px;
+}
+
+.ce-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ce-row em {
+  color: var(--accent-gold);
+  font-style: normal;
+}
+
+.ce-row input[type='range'] {
+  width: 100%;
+}
+
+.ce-toggle {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ce-toggle input {
+  width: 20px;
+  height: 20px;
+}
+
+.ce-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.ce-actions button {
+  flex: 1;
+  min-height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border-mid);
+  background: var(--bg-control);
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ce-actions button.primary {
+  background: var(--accent-blue);
+  border-color: var(--accent-sky);
+}
+
+.ce-handle {
+  position: fixed;
+  z-index: 98;
+  border: 2px dashed rgba(255, 216, 107, 0.9);
+  border-radius: 50%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+}
+
+.ce-handle span {
+  transform: translateY(16px);
+  background: rgba(0, 0, 0, 0.75);
+  color: #ffd86b;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.ce-handle.dragging {
+  border-style: solid;
+  background: rgba(255, 216, 107, 0.15);
+  cursor: grabbing;
+}

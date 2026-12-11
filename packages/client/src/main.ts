@@ -29,6 +29,7 @@ import { SpectateBar } from './ui/SpectateBar';
 import { QuickChatUI } from './ui/QuickChatUI';
 import { bootScreen } from './ui/BootScreen';
 import { guide } from './ui/GuideView';
+import { controlLayout } from './ui/ControlLayout';
 
 const uiMount = document.body;
 const arenaScene = new ArenaScene();
@@ -468,6 +469,8 @@ const firebaseConfig = {
 };
 
 tooltips.install();
+// 저장해 둔 모바일 버튼 배치
+controlLayout.apply();
 const app = new LobbyAppController();
 void audioManager.preloadConfiguredAssets();
 app.boot(firebaseConfig, uiMount, { mountMatch, unmountMatch }).catch((err: unknown) => {

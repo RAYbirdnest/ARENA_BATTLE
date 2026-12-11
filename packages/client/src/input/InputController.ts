@@ -242,19 +242,23 @@ export class InputController {
   private bindTouchControls(): void {
     const zone = document.getElementById('mobile-joy-zone');
     const knob = document.getElementById('mobile-joy-knob');
+    const area = document.getElementById('mobile-joy-area');
     if (zone && knob) {
+      // 조이스틱 중심: 고정이면 원의 중심, 따라오는 조이스틱이면 처음 누른 자리
+      let cx = 0;
+      let cy = 0;
+      /** 따라오는 조이스틱으로 옮기기 전 원래 자리 (놓으면 되돌림) */
+      let restStyle: string | null | undefined;
       const move = (e: PointerEvent) => {
         if (e.pointerId !== this.joy.pointerId) return;
-        const rect = zone.getBoundingClientRect();
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        const max = (rect.width / 2 - 20) / Math.max(0.3, settings.get().joystickSensitivity);
+        const half = zone.offsetWidth / 2;
+        const max = (half - 20) / Math.max(0.3, settings.get().joystickSensitivity);
         let dx = e.clientX - cx;
         let dy = e.clientY - cy;
         const len = Math.hypot(dx, dy);
         if (len > max) { dx = (dx / len) * max; dy = (dy / len) * max; }
         // 감도를 높이면 조금만 밀어도 최고 속도 — 손잡이는 바깥 원까지만 그린다
-        const knobMax = rect.width / 2 - 20;
+        const knobMax = half - 20;
         const kk = Math.min(1, knobMax / Math.max(1, Math.hypot(dx, dy)));
         knob.style.transform = `translate(${dx * kk}px, ${dy * kk}px)`;
         const dead = 0.18;
@@ -268,19 +272,52 @@ export class InputController {
         if (e.pointerId !== this.joy.pointerId) return;
         this.joy = { x: 0, y: 0, pointerId: -1 };
         knob.style.transform = '';
+        if (restStyle !== undefined) {
+          if (restStyle === null) zone.removeAttribute('style');
+          else zone.setAttribute('style', restStyle);
+          restStyle = undefined;
+          zone.classList.remove('floating-on');
+        }
       };
-      this.on(zone, 'pointerdown', (e) => {
+      const start = (e: PointerEvent, target: HTMLElement, floating: boolean) => {
+        if (this.joy.pointerId !== -1) return;
         this.joy.pointerId = e.pointerId;
+        if (floating) {
+          restStyle = zone.getAttribute('style');
+          const half = zone.offsetWidth / 2;
+          zone.style.position = 'fixed';
+          zone.style.left = `${e.clientX - half}px`;
+          zone.style.top = `${e.clientY - half}px`;
+          zone.style.right = 'auto';
+          zone.style.bottom = 'auto';
+          zone.classList.add('floating-on');
+          cx = e.clientX;
+          cy = e.clientY;
+        } else {
+          const rect = zone.getBoundingClientRect();
+          cx = rect.left + rect.width / 2;
+          cy = rect.top + rect.height / 2;
+        }
         try {
-          zone.setPointerCapture(e.pointerId);
+          target.setPointerCapture(e.pointerId);
         } catch {
-          /* 캡처를 못 해도 zone 안에서는 동작 */
+          /* 캡처를 못 해도 영역 안에서는 동작 */
         }
         move(e);
-      });
+      };
+      this.on(zone, 'pointerdown', (e) => start(e, zone, false));
       this.on(zone, 'pointermove', move);
       this.on(zone, 'pointerup', end);
       this.on(zone, 'pointercancel', end);
+      if (area) {
+        this.on(area, 'pointerdown', (e) => {
+          e.preventDefault();
+          start(e, area, true);
+        });
+        this.on(area, 'pointermove', move);
+        this.on(area, 'pointerup', end);
+        this.on(area, 'pointercancel', end);
+      }
     }
 
     document.querySelectorAll<HTMLElement>('[data-skill-slot]').forEach((btn) => {
@@ -351,7 +388,7 @@ export class InputController {
       a.dx = e.clientX - a.ox;
       a.dy = e.clientY - a.oy;
       const len = Math.hypot(a.dx, a.dy);
-      const lim = 30;
+      const lim = Math.max(20, stick.offsetWidth * 0.34);
       if (knob) knob.style.transform = len > 0 ? `translate(${(a.dx / len) * Math.min(len, lim)}px, ${(a.dy / len) * Math.min(len, lim)}px)` : '';
       e.preventDefault();
     });

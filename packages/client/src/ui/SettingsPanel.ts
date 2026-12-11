@@ -1,5 +1,6 @@
 import '../styles/settings.css';
 import { GameSettings, settings } from '../settings';
+import { controlLayout } from './ControlLayout';
 
 // =============================================================================
 // 옵션 창 — 로비 상단 ⚙️ · 경기 중 상단 ⚙️ 에서 연다. Esc · 바깥 누르기 · 닫기로 닫힌다.
@@ -80,6 +81,10 @@ export class SettingsPanel {
           ${this.choiceRow(CHOICES[2]!, s)}
           ${this.sliderRow('aimSensitivity', '스킬 · 공격 조준 감도 (모바일)', '높을수록 조금만 끌어도 멀리 조준돼요', s.aimSensitivity)}
           ${this.sliderRow('joystickSensitivity', '이동 조이스틱 감도 (모바일)', '높을수록 조금만 밀어도 최고 속도로 움직여요', s.joystickSensitivity)}
+          <div class="set-row set-help">
+            <button class="set-help-btn" data-edit-controls>📱 모바일 버튼 배치 편집</button>
+          </div>
+          <small class="set-note">위치 · 크기 · 투명도 · 따라오는 조이스틱. 이 기기에 저장돼요.</small>
         </section>
 
         <section>
@@ -126,6 +131,10 @@ export class SettingsPanel {
     this.root.querySelector('[data-close]')?.addEventListener('click', () => this.close());
     // 가이드는 문서 전체의 [data-open-guide] 처리(main.ts)가 연다. 옵션 창은 닫아 준다
     this.root.querySelector('[data-open-guide]')?.addEventListener('click', () => this.close());
+    this.root.querySelector('[data-edit-controls]')?.addEventListener('click', () => {
+      this.close();
+      controlLayout.openEditor();
+    });
 
     this.root.querySelector('[data-reset]')?.addEventListener('click', () => {
       settings.reset();
