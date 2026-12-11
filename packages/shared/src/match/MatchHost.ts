@@ -158,6 +158,8 @@ export class MatchHost {
     const p = this.director.player(slot);
     if (!p || p.connected === connected) return;
     this.director.setConnected(slot, connected);
+    // 돌아온 사람은 멈춘 상태에서 시작 (끊기기 전 마지막 이동 입력으로 달려가지 않게)
+    if (connected) this.inputs.set(slot, createIdleInput());
     this.listener.onStateChanged?.();
   }
 

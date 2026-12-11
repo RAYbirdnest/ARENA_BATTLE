@@ -104,11 +104,15 @@ export class OnlineMatchTransport implements IMatchTransport {
   // 참가자 입력
   private latestInput: RingInput = createIdleInput();
   private pendingActs: [number, RingAction][] = [];
-  private actSeq = 0;
+  /** 행동 번호: 시각에서 시작해서 새로고침 뒤 다시 들어와도 예전 번호보다 커진다 (방장이 중복으로 거르지 않게) */
+  private actSeq = Date.now();
   private lastInputSentAt = 0;
   private lastInputJson = '';
   private cmdSeq = 0;
   private chatAt = new Map<number, number>();
+  /** 행동 번호 → 보낸 시각 (방장 확인까지 걸린 시간으로 지연을 잰다) */
+  private actSentAt = new Map<number, number>();
+  private lagMs = 220;
 
   // 방장 보내기
   private stateDirty = false;
@@ -231,6 +235,7 @@ export class OnlineMatchTransport implements IMatchTransport {
       if (!st) return;
       this.remoteState = st;
       if (this.role === 'client') this.view.setState(st);
+      this.adoptHostIfMine();
     });
     on('roster', (s) => {
       const ro = parseJson<CombatRoster>(s.val());
@@ -247,12 +252,16 @@ export class OnlineMatchTransport implements IMatchTransport {
     this.meta = m;
     if (!m) return;
     if (this.hostSeen?.uid !== m.host) this.hostSeen = { uid: m.host, at: getServerNowMs() };
-    if (m.host === this.uid && this.role !== 'host' && !this.claiming && this.remoteState) {
-      // 내가 방장으로 바뀌어 있음 (다른 기기 · 새로고침 등) → 이어받기
-      this.becomeHost(this.resumeHost());
-    } else if (m.host !== this.uid && this.role === 'host') {
-      this.demote();
-    }
+    if (m.host !== this.uid && this.role === 'host') this.demote();
+    else this.adoptHostIfMine();
+  }
+
+  /** meta의 방장이 나인데 아직 돌리고 있지 않음 (혼자 남은 방장이 새로고침 등) → 마지막 상태로 이어서 */
+  private adoptHostIfMine(): void {
+    const m = this.meta;
+    if (!m || m.host !== this.uid || this.role === 'host' || this.claiming || !this.remoteState || m.state !== 'running') return;
+    this.becomeHost(this.resumeHost());
+    this.attachHostListeners();
   }
 
   // ---------------------------------------------------------------- 방장
@@ -449,9 +458,17 @@ export class OnlineMatchTransport implements IMatchTransport {
     const prev = this.frames.get(ringId);
     if (prev && prev.s.t >= f.s.t) return;
     this.frames.set(ringId, f);
-    // 방장이 처리한 내 행동은 다시 보내지 않는다
+    // 방장이 처리한 내 행동은 다시 보내지 않는다 + 그 왕복 시간으로 입력 지연을 잰다
     const ack = f.a?.[this.mySlotId];
-    if (ack !== undefined) this.pendingActs = this.pendingActs.filter(([n]) => n > ack);
+    if (ack !== undefined) {
+      this.pendingActs = this.pendingActs.filter(([n]) => n > ack);
+      const sent = this.actSentAt.get(ack);
+      if (sent !== undefined) {
+        const rtt = getServerNowMs() - sent;
+        if (rtt > 0 && rtt < 2000) this.lagMs = this.lagMs * 0.7 + rtt * 0.3;
+      }
+      for (const n of [...this.actSentAt.keys()]) if (n <= ack) this.actSentAt.delete(n);
+    }
     if (f.e?.length) this.view.ringEvents(ringId, f.e);
     this.view.frame(ringId, f.s);
   }
@@ -528,7 +545,10 @@ export class OnlineMatchTransport implements IMatchTransport {
       return;
     }
     this.latestInput = input;
-    for (const a of input.actions) this.pendingActs.push([++this.actSeq, a]);
+    for (const a of input.actions) {
+      this.pendingActs.push([++this.actSeq, a]);
+      this.actSentAt.set(this.actSeq, getServerNowMs());
+    }
     // 행동은 바로 보낸다 (이동만 바뀐 건 다음 주기에)
     if (input.actions.length > 0) this.lastInputSentAt = 0;
   }
@@ -589,5 +609,15 @@ export class OnlineMatchTransport implements IMatchTransport {
   /** 지금 방장인가 (화면 표시용) */
   get isHost(): boolean {
     return this.role === 'host';
+  }
+
+  /** 방장이 아니면 내 이동을 화면에서 먼저 그린다 (ArenaScene 이동 예측) */
+  get predictLocal(): boolean {
+    return this.role === 'client';
+  }
+
+  /** 입력이 돌아오기까지 걸리는 시간: 방장 확인 왕복 + 스냅샷 간격의 절반 */
+  get inputLagMs(): number {
+    return this.lagMs + FRAME_MS / 2;
   }
 }

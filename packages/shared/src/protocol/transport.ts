@@ -101,6 +101,11 @@ export interface IMatchTransport {
   spectate?(ringId: string | null): void;
   /** 지금 관전 중인 링 (내 링을 보고 있으면 null) */
   readonly spectatingRingId?: string | null;
+
+  /** 내 입력이 화면에 돌아오기까지 오래 걸려서(온라인 참가자) 내 캐릭터 이동을 화면에서 먼저 그려야 하는가 */
+  readonly predictLocal?: boolean;
+  /** 내 입력이 스냅샷에 반영돼 돌아오기까지 걸리는 시간 추정(ms) */
+  readonly inputLagMs?: number;
 }
 
 /** 구현체에서 콜백 목록을 관리할 때 쓰는 작은 도우미 */

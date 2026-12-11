@@ -26,6 +26,8 @@ import type { PartyService } from '../net/online/PartyService';
 import type { LobbySeed } from '../net/online/onlineProtocol';
 import { getFirebaseServices } from '../net/firebaseClient';
 import { QueueOverlay } from '../ui/QueueOverlay';
+import { RejoinPrompt } from '../ui/RejoinPrompt';
+import { get, ref } from 'firebase/database';
 import { SocialService } from '../net/socialService';
 import { SocialDock } from '../ui/SocialDock';
 import { UserProfileDoc, UserProfileRepository } from '../net/UserProfileRepository';
@@ -46,6 +48,36 @@ export interface AppShellHooks {
 }
 
 const DAILY_BONUS_KEY = 'augmentia.dailyMatches';
+/** 진행 중인 온라인 경기 (새로고침 뒤 돌아가기) */
+const ACTIVE_MATCH_KEY = 'augmentia.activeMatch';
+const ACTIVE_MATCH_MAX_AGE_MS = 2 * 3600 * 1000;
+
+interface ActiveMatchRecord {
+  uid: string;
+  mid: string;
+  slot: number;
+  at: number;
+  /** 들어갈 때 넣은 운명석 (정산 때 차감) */
+  fate: number;
+}
+
+function loadActiveMatch(uid: string): ActiveMatchRecord | null {
+  try {
+    const r = JSON.parse(localStorage.getItem(ACTIVE_MATCH_KEY) ?? 'null') as ActiveMatchRecord | null;
+    return r && r.uid === uid && Date.now() - r.at < ACTIVE_MATCH_MAX_AGE_MS ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveMatch(r: ActiveMatchRecord | null): void {
+  try {
+    if (r) localStorage.setItem(ACTIVE_MATCH_KEY, JSON.stringify(r));
+    else localStorage.removeItem(ACTIVE_MATCH_KEY);
+  } catch {
+    /* 무시 */
+  }
+}
 /** 하루 첫 3판은 경험치 +50% (progression.ts calculateMatchExp의 isDailyBonus) */
 const DAILY_BONUS_MATCHES = 3;
 
@@ -154,6 +186,7 @@ export class LobbyAppController {
     void syncLeaderboard(this.profile);
     void this.social.start(this.profile.nickname);
     void this.startParty();
+    void this.offerRejoin();
     if (!this.online) this.lobby.setToast('오프라인 모드: 진행도는 이 브라우저에만 저장돼요.');
     // 처음 온 사람에게 게임 흐름 안내 (점검 화면이 떠 있으면 다음 접속 때)
     if (!this.statusUi.isMaintenance) guide.openIfFirst();
@@ -284,6 +317,7 @@ export class LobbyAppController {
     this.enterMatch(found.transport, 'TOURNAMENT');
     try {
       await found.transport.joinArena();
+      saveActiveMatch({ uid: this.uid, mid: found.mid, slot: found.transport.mySlotId, at: Date.now(), fate: this.consumedFateStones });
     } catch (err) {
       this.backToLobby();
       this.lobby.setToast(`경기에 들어가지 못했어요. ${describeError(err)}`);
@@ -345,8 +379,51 @@ export class LobbyAppController {
     });
   }
 
+  /**
+   * 새로고침 · 앱 재시작 전에 하던 온라인 경기가 아직 진행 중이면 돌아가기 (끝났으면 결과 받기).
+   * 그동안에는 봇이 대신 싸웠고, 혼자 남은 방장이었다면 경기가 멈춰 있다가 이어서 진행된다.
+   */
+  private async offerRejoin(): Promise<void> {
+    const rec = loadActiveMatch(this.uid);
+    const rtdb = this.online ? getFirebaseServices().rtdb : null;
+    if (!rec || !rtdb) return;
+    try {
+      const base = `matches/${rec.mid}`;
+      const [meta, seat, st] = await Promise.all([get(ref(rtdb, `${base}/meta`)), get(ref(rtdb, `${base}/seats/${this.uid}`)), get(ref(rtdb, `${base}/state`))]);
+      const m = meta.val() as { state?: string } | null;
+      if (!m || (m.state !== 'running' && m.state !== 'ended') || seat.val() !== rec.slot) {
+        saveActiveMatch(null);
+        return;
+      }
+      const state = typeof st.val() === 'string' ? (JSON.parse(st.val() as string) as { phase: string; round: number; players: { slotId: number; eliminated: boolean; placement: number }[] }) : null;
+      const me = state?.players.find((p) => p.slotId === rec.slot);
+      const ended = m.state === 'ended' || state?.phase === 'ENDED' || me?.eliminated === true;
+      const phaseName: Record<string, string> = { PREP: '정비', COMBAT: '전투', ROUND_RESULT: '결과', ENDED: '종료' };
+      const detail = ended
+        ? `최종 ${me?.placement || '?'}위로 끝났어요. 보상을 받아 가세요.`
+        : `R${state?.round ?? '?'} ${phaseName[state?.phase ?? ''] ?? ''} 중이에요. 자리를 비운 동안에는 봇이 대신 싸웠어요.`;
+      const yes = await new RejoinPrompt().ask({ title: ended ? '끝난 경기가 있어요' : '진행 중인 경기가 있어요', detail, ended });
+      if (!yes) {
+        saveActiveMatch(null);
+        return;
+      }
+      if (this.transport || this.matchmaker) return;
+      if (!(await this.ensureEngine())) return;
+      const { OnlineMatchTransport } = await this.loadMatchCode();
+      const t = new OnlineMatchTransport({ db: rtdb, mid: rec.mid, uid: this.uid, mySlot: rec.slot, botDifficulty: 'NORMAL' });
+      this.consumedFateStones = rec.fate;
+      this.enterMatch(t, 'TOURNAMENT');
+      await t.joinArena();
+      saveActiveMatch({ ...rec, at: Date.now() });
+    } catch (err) {
+      console.warn('[rejoin]', err);
+    }
+  }
+
   /** 매치 화면에서 나가기 (토너먼트는 보상 없이 포기) */
   leaveMatch(): void {
+    // 스스로 나가면(포기 · 정산 후) 다시 들어가기 대상이 아니다
+    if (this.transport) saveActiveMatch(null);
     this.offEvents?.();
     this.offEvents = null;
     this.transport?.leave();
@@ -396,6 +473,7 @@ export class LobbyAppController {
   private async claimResult(doubled: boolean, stay = false): Promise<{ soulLevelAfter: number; masteryLevelAfter: number }> {
     const s = this.pendingSummary;
     this.pendingSummary = null;
+    saveActiveMatch(null); // 정산했으면 다시 들어가 보상을 또 받지 않게
     const before = this.profile;
     if (!s || !before) {
       this.backToLobby();

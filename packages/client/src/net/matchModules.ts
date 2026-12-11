@@ -6,3 +6,4 @@
 export { LocalBotTransport } from './LocalBotTransport';
 export { Matchmaker } from './online/Matchmaker';
 export { PartyService } from './online/PartyService';
+export { OnlineMatchTransport } from './online/OnlineMatchTransport';

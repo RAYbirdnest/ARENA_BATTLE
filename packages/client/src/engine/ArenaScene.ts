@@ -98,6 +98,13 @@ export class ArenaScene extends Phaser.Scene {
   private currAt = 0;
   /** 스냅샷이 오는 간격 (로컬 50ms, 온라인 참가자 약 100ms) — 이 시간에 걸쳐 앞 모습에서 지금 모습으로 옮긴다 */
   private snapIntervalMs = SNAPSHOT_MS;
+  /**
+   * 온라인 참가자 이동 예측: 내 입력이 방장을 거쳐 돌아오는 동안(0.1~0.3초) 캐릭터가 늦게 움직여 보이므로
+   * '서버가 보낸 위치 + 지금 누르는 방향 × 속도 × 지연'에 부드럽게 맞춰 내 캐릭터를 먼저 그린다.
+   * 화면에만 쓰는 값이고 실제 위치 · 판정은 방장(서버)이 정한다.
+   */
+  private pred: { x: number; y: number } | null = null;
+  private predAt = 0;
   private fx = new Map<number, UnitFx>();
   private lastWinnerShown = -2;
 
@@ -393,6 +400,7 @@ export class ArenaScene extends Phaser.Scene {
     const snap = this.curr;
     if (snap && this.ring) {
       const alpha = Phaser.Math.Clamp((performance.now() - this.currAt) / this.snapIntervalMs, 0, 1);
+      this.updatePrediction(alpha);
       this.updateLook();
       this.updateCountdown();
       this.drawBarrier(snap.b);
@@ -593,10 +601,62 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private unitPos(slot: number): { x: number; y: number } | null {
+    if (slot === this.mySlot && this.pred && !this.spectating) return this.pred;
     const cu = this.curr?.u[slot];
     if (!cu) return null;
     const u = readCompactUnit(cu);
     return { x: u.x, y: u.y };
+  }
+
+  /** 온라인 참가자 이동 예측 (위 pred 설명) */
+  private updatePrediction(alpha: number): void {
+    const t = this.opts?.transport;
+    const now = performance.now();
+    const dt = Math.min(100, now - (this.predAt || now));
+    this.predAt = now;
+    const cu = this.curr?.u[this.mySlot];
+    if (!t?.predictLocal || this.spectating || !cu || !this.curr || this.curr.r >= 0 || this.inCountdown) {
+      this.pred = null;
+      return;
+    }
+    const u = readCompactUnit(cu);
+    if (u.hp <= 0) {
+      this.pred = null;
+      return;
+    }
+    const pu = readCompactUnit(this.prev?.u[this.mySlot] ?? cu);
+    const jumped = Math.hypot(u.x - pu.x, u.y - pu.y) > 90;
+    const sx = jumped ? u.x : Phaser.Math.Linear(pu.x, u.x, alpha);
+    const sy = jumped ? u.y : Phaser.Math.Linear(pu.y, u.y, alpha);
+    // 기절 · 속박 · 밀려나는 중에는 앞질러 그리지 않는다
+    const held = STATUS_FLAG.STUN | STATUS_FLAG.ROOT | STATUS_FLAG.KNOCKBACK | STATUS_FLAG.PULL | STATUS_FLAG.AIRBORNE | STATUS_FLAG.FEAR;
+    const mv = (u.flags & held) === 0 ? this.opts?.inputCtrl.moveIntent() ?? { x: 0, y: 0 } : { x: 0, y: 0 };
+    const seen = this.statsSeen.get(this.mySlot);
+    const speed = seen ? readCompactStats(seen.cs).moveSpd : JOBS[JOB_BY_CODE[u.jobCode] ?? 'vanguard'].baseStats.moveSpd;
+    const lead = Phaser.Math.Clamp(t.inputLagMs ?? 200, 60, 450) / 1000;
+    let tx = sx + mv.x * speed * lead;
+    let ty = sy + mv.y * speed * lead;
+    // 석주 · 결계 벽 안으로 들어가 보이지 않게
+    for (const p of this.arena.pillars) {
+      const d = Math.hypot(tx - p.x, ty - p.y);
+      const min = p.radiusPx + SIM.UNIT_RADIUS_PX;
+      if (d < min && d > 0.01) {
+        tx = p.x + ((tx - p.x) / d) * min;
+        ty = p.y + ((ty - p.y) / d) * min;
+      }
+    }
+    const lim = (this.curr.b > 0 ? Math.min(this.curr.b, this.arena.radiusPx) : this.arena.radiusPx) - SIM.UNIT_RADIUS_PX;
+    const fromC = Math.hypot(tx, ty);
+    if (fromC > lim && fromC > 0) {
+      tx = (tx / fromC) * lim;
+      ty = (ty / fromC) * lim;
+    }
+    // 대쉬 · 순간이동처럼 크게 벗어나면 바로 맞추고, 아니면 부드럽게 따라간다
+    if (!this.pred || Math.hypot(this.pred.x - sx, this.pred.y - sy) > 160) {
+      this.pred = { x: sx, y: sy };
+    }
+    const k = 1 - Math.exp(-dt / 70);
+    this.pred = { x: this.pred.x + (tx - this.pred.x) * k, y: this.pred.y + (ty - this.pred.y) * k };
   }
 
   /** 이 월드 좌표에 있는 (보이는) 선수 */
@@ -630,7 +690,8 @@ export class ArenaScene extends Phaser.Scene {
     if (!cu) return null;
     const u = readCompactUnit(cu);
     const job = JOB_BY_CODE[u.jobCode] ?? 'vanguard';
-    return { x: u.x, y: u.y, lookRad: this.lookRad, profile: visionProfileFor(job) };
+    const at = this.pred ?? u;
+    return { x: at.x, y: at.y, lookRad: this.lookRad, profile: visionProfileFor(job) };
   }
 
   /** 내가 던진 조명탄이 밝힌 구역 */
@@ -1010,8 +1071,12 @@ export class ArenaScene extends Phaser.Scene {
       const u = readCompactUnit(cu);
       const pu = readCompactUnit(this.prev?.u[slot] ?? cu);
       const jumped = Math.hypot(u.x - pu.x, u.y - pu.y) > 90; // 차원문 · 순간이동은 보간하지 않음
-      const x = jumped ? u.x : Phaser.Math.Linear(pu.x, u.x, alpha);
-      const y = jumped ? u.y : Phaser.Math.Linear(pu.y, u.y, alpha);
+      let x = jumped ? u.x : Phaser.Math.Linear(pu.x, u.x, alpha);
+      let y = jumped ? u.y : Phaser.Math.Linear(pu.y, u.y, alpha);
+      if (slot === this.mySlot && this.pred && !this.spectating) {
+        x = this.pred.x;
+        y = this.pred.y;
+      }
       const job = JOB_BY_CODE[u.jobCode] ?? 'vanguard';
       const pal = JOB_PALETTES[job];
       const mine = slot === this.viewSlot;

@@ -456,6 +456,11 @@ export class InputController {
 
   // ---------------------------------------------------------------- 행동 만들기
 
+  /** 지금 누르고 있는 이동 방향 (길이 0~1). 온라인 참가자 화면의 이동 예측용 */
+  moveIntent(): { x: number; y: number } {
+    return this.enabled ? this.moveVector() : { x: 0, y: 0 };
+  }
+
   private moveVector(): { x: number; y: number } {
     let x = this.joy.x;
     let y = this.joy.y;

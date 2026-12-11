@@ -159,7 +159,7 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '단단한 체력과 정면 방어로 버티며 거리를 좁히는 근접 탱커 (안정형)',
     tags: ['MELEE', 'DEFENSE', 'CONTROL', 'MOVE'],
     baseStats: {
-      maxHp: 960, ad: 58, ap: 0, armor: 28, mr: 24, // [초안] 기본 3직업 예산 맞춤
+      maxHp: 880, ad: 55, ap: 0, armor: 24, mr: 24, // 960/58/28 → 880/55/24: 봇 대전 승률 79% → 60% (2026-12 조정)
       atkSpd: 0.95,                                  // [초안]
       moveSpd: 166,
       attackRange: 56,
@@ -176,15 +176,15 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '스킬과 평타를 엮어 직접 피해를 넣고 장판으로 공간을 장악하는 마법 딜러 (직접 딜형)',
     tags: ['RANGED', 'ZONE', 'CONTROL', 'PROJECTILE'],
     baseStats: {
-      maxHp: 930, ad: 24, ap: 86, armor: 22, mr: 30, // [초안] 원거리는 기동이 느린 만큼 화력 예산을 더 줌
+      maxHp: 1000, ad: 24, ap: 98, armor: 22, mr: 30, // 930/86 → 1000/98: 원거리 승률 33% → 44% (2026-12 조정)
       atkSpd: 0.85,                                  // [초안]
-      moveSpd: 150,
+      moveSpd: 156,
       attackRange: 300,                              // [초안]
       primaryAdaptive: 'AP',
     },
     dash: RANGED_DASH,
     autoAttack: {
-      kind: 'PROJECTILE', windupSec: 0.1, projectileSpeedPx: 440, projectileRadiusPx: 6, homingTurnRadPerSec: 1.3,
+      kind: 'PROJECTILE', windupSec: 0.1, projectileSpeedPx: 520, projectileRadiusPx: 8, homingTurnRadPerSec: 1.3,
       damageType: 'MAGIC', baseDamage: 22, adRatio: 0, apRatio: 0.6,
     },
   },
@@ -196,15 +196,15 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '같은 대상을 계속 쏠수록 빨라지는 긴 사거리 지속 딜러 (견제형)',
     tags: ['RANGED', 'PROJECTILE', 'MULTIHIT', 'EXECUTE'],
     baseStats: {
-      maxHp: 930, ad: 78, ap: 0, armor: 24, mr: 22, // [초안] 원거리는 기동이 느린 만큼 화력 예산을 더 줌
-      atkSpd: 1.0,                                  // [초안]
-      moveSpd: 154,
+      maxHp: 1000, ad: 90, ap: 0, armor: 24, mr: 22, // 930/78 → 1000/90: 승률 22% → 41% (2026-12 조정)
+      atkSpd: 1.1,                                  // 1.0 → 1.1
+      moveSpd: 160,
       attackRange: 330,                             // [초안]
       primaryAdaptive: 'AD',
     },
     dash: RANGED_DASH,
     autoAttack: {
-      kind: 'PROJECTILE', windupSec: 0.08, projectileSpeedPx: 520, projectileRadiusPx: 5, homingTurnRadPerSec: 1.4,
+      kind: 'PROJECTILE', windupSec: 0.08, projectileSpeedPx: 600, projectileRadiusPx: 7, homingTurnRadPerSec: 1.4,
       damageType: 'PHYSICAL', baseDamage: 0, adRatio: 1.0, apRatio: 0,
     },
   },
@@ -217,7 +217,7 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '체력을 내주고 화력을 얻는 고위험 근접 딜러 — 맞을수록 빨라지고 흡혈로 버틴다 (도박형)',
     tags: ['MELEE', 'VAMP', 'MULTIHIT', 'EXECUTE'],
     baseStats: {
-      maxHp: 980, ad: 58, ap: 0, armor: 24, mr: 22, // [초안] 전사보다 낮은 대신 피의 광기로 보충
+      maxHp: 940, ad: 58, ap: 0, armor: 24, mr: 22, // [초안] 전사보다 낮은 대신 피의 광기로 보충
       atkSpd: 0.95,                                  // [초안]
       moveSpd: 170,
       attackRange: 60,
@@ -235,15 +235,15 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '본체는 약하고 해골 · 사신 기사가 대신 싸우는 소환사 (간접 딜형)',
     tags: ['SUMMON', 'ZONE', 'CONTROL', 'RANGED'],
     baseStats: {
-      maxHp: 760, ad: 20, ap: 56, armor: 16, mr: 28, // [초안] 본체 화력 · 체력을 소환수에 넘김
+      maxHp: 850, ad: 20, ap: 66, armor: 16, mr: 28, // 760/56 → 850/66: 승률 35% → 48% (2026-12 조정)
       atkSpd: 0.75,                                  // [초안]
-      moveSpd: 148,
+      moveSpd: 154,
       attackRange: 290,                              // [초안]
       primaryAdaptive: 'AP',
     },
     dash: RANGED_DASH,
     autoAttack: {
-      kind: 'PROJECTILE', windupSec: 0.1, projectileSpeedPx: 440, projectileRadiusPx: 6, homingTurnRadPerSec: 1.3,
+      kind: 'PROJECTILE', windupSec: 0.1, projectileSpeedPx: 520, projectileRadiusPx: 8, homingTurnRadPerSec: 1.3,
       damageType: 'MAGIC', baseDamage: 16, adRatio: 0, apRatio: 0.5,
     },
   },
@@ -256,7 +256,7 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '분신 · 은신으로 등 뒤를 노려 한 번에 몰아치는 암살자 — 실패하면 버티기 어렵다 (순간 폭발형)',
     tags: ['MELEE', 'STEALTH', 'MOVE', 'EXECUTE'],
     baseStats: {
-      maxHp: 840, ad: 58, ap: 0, armor: 22, mr: 22, // [초안] 궁수 이하 예산, 배후 습격으로 폭발력
+      maxHp: 800, ad: 56, ap: 0, armor: 22, mr: 22, // [초안] 궁수 이하 예산, 배후 습격으로 폭발력
       atkSpd: 1.0,                                  // [초안]
       moveSpd: 176,
       attackRange: 54,

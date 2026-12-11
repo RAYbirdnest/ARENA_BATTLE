@@ -715,3 +715,19 @@ body.is-fullscreen #btn-fullscreen {
   font-weight: 700;
   cursor: pointer;
 }
+
+/* ---------------------------------------------------------------- 진행 중인 경기로 돌아가기 (RejoinPrompt.ts) */
+#rejoin-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 66;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 10, 16, 0.72);
+}
+
+#rejoin-overlay.open {
+  display: flex;
+}
