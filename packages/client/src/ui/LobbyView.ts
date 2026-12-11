@@ -87,6 +87,8 @@ export class LobbyView {
   private useFateStonesCount = 0;
   private selectedPromotionTarget: RebirthJobId | undefined;
   private matchingBusy = false;
+  /** 온라인 매칭을 쓰는가 (버튼 문구) */
+  private onlineMatch = false;
   private board: BoardData | null = null;
   private boardLoadedAt = 0;
   private boardState: 'idle' | 'loading' | 'error' = 'idle';
@@ -108,6 +110,11 @@ export class LobbyView {
 
   public hide(): void {
     this.root.style.display = 'none';
+  }
+
+  /** 온라인 매칭 여부 (버튼 문구만 바뀜) */
+  public setOnlineMatch(on: boolean): void {
+    this.onlineMatch = on;
   }
 
   public setToast(msg: string): void {
@@ -182,6 +189,7 @@ export class LobbyView {
             <button id="lb-edit-name" class="lb-mini-btn">이름 변경</button>
             <button class="lb-mini-btn" data-open-settings title="소리 · 카메라 · 조작 옵션">⚙️ 옵션</button>
             <button class="lb-mini-btn" data-open-guide title="게임 흐름 안내">❓ 가이드</button>
+            <button class="lb-mini-btn lb-fs-btn" data-fullscreen title="전체 화면">⛶</button>
           </div>
           <div class="lb-soul-bar-wrap">
             <span>영혼 Lv.${p.progression.soulLevel}/${PROGRESSION_RULES.MAX_SOUL_LEVEL}</span>
@@ -299,7 +307,7 @@ export class LobbyView {
           </div>
 
           <button id="lb-btn-match" class="lb-cta" ${this.matchingBusy ? 'disabled' : ''}>
-            ${this.matchingBusy ? '⏳ 결투 결계 탐색 중 (최대 3.5초)...' : '⚔️ 8인 아레나 입장 (3초 매칭)'}
+            ${this.matchingBusy ? '⏳ 매치 찾는 중…' : this.onlineMatch ? '⚔️ 8인 아레나 입장 (온라인 · 빈자리는 봇)' : '⚔️ 8인 아레나 입장 (봇 7명)'}
           </button>
           <button id="lb-btn-practice" class="lb-secondary" ${this.matchingBusy ? 'disabled' : ''}>
             🤖 로컬 1v1 연습전

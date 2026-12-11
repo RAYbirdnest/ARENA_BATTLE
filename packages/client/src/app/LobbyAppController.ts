@@ -1,8 +1,9 @@
 // =============================================================================
 // 앱 흐름: 로그인 → 프로필 → 로비 ↔ 매치 → 정산 → 로비
 //
-// 매치 통신은 지금 LocalBotTransport (나 + 봇 7명)만 있다.
-// Firebase 실시간 매칭(FirebaseMatchTransport)이 생기면 startTournament()에서 교체한다.
+// 매치 통신: 온라인이면 8인 아레나는 Firebase 매칭(Matchmaker → OnlineMatchTransport),
+// 오프라인이거나 연습전은 LocalBotTransport (나 + 봇). 둘 다 IMatchTransport라 화면 쪽은 같다.
+// 매치 코드(시뮬레이션 · 통신)는 크기가 커서 처음 경기를 시작할 때(또는 로비에서 미리) 따로 받는다.
 // =============================================================================
 
 import { JobId } from '@augmentia/shared/data/constants';
@@ -19,7 +20,12 @@ import { firstServerStatus, watchConnection, watchNewVersion, watchServerStatus 
 import { StatusUI } from '../ui/StatusUI';
 import { BootError, bootScreen, BootStep } from '../ui/BootScreen';
 import { guide } from '../ui/GuideView';
-import { LocalBotTransport } from '../net/LocalBotTransport';
+import { onMatchStartGesture } from '../ui/ScreenMode';
+import type { Matchmaker } from '../net/online/Matchmaker';
+import type { PartyService } from '../net/online/PartyService';
+import type { LobbySeed } from '../net/online/onlineProtocol';
+import { getFirebaseServices } from '../net/firebaseClient';
+import { QueueOverlay } from '../ui/QueueOverlay';
 import { SocialService } from '../net/socialService';
 import { SocialDock } from '../ui/SocialDock';
 import { UserProfileDoc, UserProfileRepository } from '../net/UserProfileRepository';
@@ -35,6 +41,8 @@ export interface AppShellHooks {
   mountMatch(transport: IMatchTransport, opts: MatchMountOptions): void;
   /** 매치 화면 정리 */
   unmountMatch(): void;
+  /** 전투 엔진(Phaser)을 받을 때까지 (첫 경기 전에 한 번) */
+  prepareMatch(): Promise<void>;
 }
 
 const DAILY_BONUS_KEY = 'augmentia.dailyMatches';
@@ -52,7 +60,13 @@ export class LobbyAppController {
   /** 점검 화면 · 공지 · 새 버전 · 연결 끊김 */
   private readonly statusUi = new StatusUI();
   private shell!: AppShellHooks;
-  private transport: LocalBotTransport | null = null;
+  private transport: IMatchTransport | null = null;
+  /** 온라인 매칭 · 파티 (온라인일 때만) */
+  private matchmaker: Matchmaker | null = null;
+  private party: PartyService | null = null;
+  private dock: SocialDock | null = null;
+  private readonly queueUi = new QueueOverlay();
+  private matchCode: Promise<typeof import('../net/matchModules')> | null = null;
   private offEvents: (() => void) | null = null;
   private consumedFateStones = 0;
   private pendingSummary: { jobId: JobId; rank: number; roundWins: number; isDailyBonus: boolean; canSpectate: boolean } | null = null;
@@ -70,7 +84,7 @@ export class LobbyAppController {
     this.shell = shell;
     this.lobby = new LobbyView(mount, {
       onStartMatchmaking: async ({ useFateStones }) => this.startTournament(useFateStones),
-      onStartLocalPractice: () => this.startPractice(),
+      onStartLocalPractice: () => void this.startPractice(),
       onChangeNickname: async (name) => {
         const ok = await this.repo.reserveNickname(this.uid, name);
         if (ok) {
@@ -118,7 +132,7 @@ export class LobbyAppController {
       this.uid = await ensureSignedIn();
       // 로비 채팅 · 친구 (오프라인이면 패널에 '온라인 연결 필요'만 보임)
       this.social = new SocialService(services.rtdb, this.uid, services.online);
-      new SocialDock(this.social);
+      this.dock = new SocialDock(this.social);
       step = 'profile';
       bootScreen.step('profile');
       this.profile = await this.repo.loadOrCreateProfile(this.uid);
@@ -131,6 +145,7 @@ export class LobbyAppController {
         console.warn('[lobby] 시즌 · 과제 갱신 실패', err);
       }
       step = 'lobby';
+      this.lobby.setOnlineMatch(this.online && !!services.rtdb);
       this.lobby.show(this.profile);
     } catch (err) {
       throw new BootError(step, err);
@@ -138,6 +153,7 @@ export class LobbyAppController {
     bootScreen.done();
     void syncLeaderboard(this.profile);
     void this.social.start(this.profile.nickname);
+    void this.startParty();
     if (!this.online) this.lobby.setToast('오프라인 모드: 진행도는 이 브라우저에만 저장돼요.');
     // 처음 온 사람에게 게임 흐름 안내 (점검 화면이 떠 있으면 다음 접속 때)
     if (!this.statusUi.isMaintenance) guide.openIfFirst();
@@ -154,9 +170,49 @@ export class LobbyAppController {
 
   // ---------------------------------------------------------------- 매치
 
-  private startTournament(useFateStones: number): void {
+  /** 로비에 있는 동안 매치 코드를 미리 받아 둔다 */
+  prefetchMatchCode(): void {
+    void this.loadMatchCode().catch(() => undefined);
+  }
+
+  private loadMatchCode(): Promise<typeof import('../net/matchModules')> {
+    this.matchCode ??= import('../net/matchModules');
+    return this.matchCode;
+  }
+
+  /** 온라인이면 파티 기능을 켠다 (파티장이 매치를 잡으면 파티원도 따라 들어감) */
+  private async startParty(): Promise<void> {
+    const rtdb = this.online ? getFirebaseServices().rtdb : null;
+    if (!rtdb || !this.dock) return;
+    const { PartyService } = await this.loadMatchCode();
+    const party = new PartyService(rtdb, this.uid, () => this.profile?.nickname ?? '');
+    this.party = party;
+    party.start();
+    this.dock.attachParty(party);
+    party.onMatch((mid) => {
+      if (this.transport || this.matchmaker) return; // 이미 경기 중 · 매칭 중
+      this.lobby.setToast('🎮 파티장이 경기를 잡았어요. 같이 들어가요!');
+      void this.startOnline(0, mid);
+    });
+  }
+
+  private async startTournament(useFateStones: number): Promise<void> {
     const p = this.profile;
     if (!p) return;
+    onMatchStartGesture();
+    if (this.online && getFirebaseServices().rtdb) {
+      await this.startOnline(useFateStones);
+      return;
+    }
+    await this.startLocalTournament(useFateStones);
+  }
+
+  /** 봇 7명과 8인 아레나 (오프라인 · 온라인 매칭을 못 쓸 때) */
+  private async startLocalTournament(useFateStones: number): Promise<void> {
+    const p = this.profile;
+    if (!p) return;
+    if (!(await this.ensureEngine())) return;
+    const { LocalBotTransport } = await this.loadMatchCode();
     const t = new LocalBotTransport();
     this.consumedFateStones = Math.min(useFateStones, p.economy.fateStones);
     this.enterMatch(t, 'TOURNAMENT');
@@ -172,9 +228,74 @@ export class LobbyAppController {
     });
   }
 
-  private startPractice(): void {
+  /**
+   * 온라인 8인 아레나: 20초 동안 사람을 모으고 빈자리는 봇. joinMid: 파티원이 파티장이 잡은 매치로
+   */
+  private async startOnline(useFateStones: number, joinMid?: string): Promise<void> {
+    const p = this.profile;
+    const rtdb = getFirebaseServices().rtdb;
+    if (!p || !rtdb || this.matchmaker) return;
+    const party = this.party;
+    if (!joinMid && party?.party && !party.isLeader) {
+      this.lobby.setToast('파티장이 8인 아레나를 시작하면 같이 들어가요');
+      return;
+    }
+    if (!(await this.ensureEngine())) return;
+    const { Matchmaker } = await this.loadMatchCode();
+    this.consumedFateStones = Math.min(useFateStones, p.economy.fateStones);
+    const seed: LobbySeed = {
+      name: p.nickname,
+      jobId: p.loadout.selectedJobId,
+      artId: p.loadout.defaultArtId,
+      unlockedArts: p.progression.unlockedArts,
+      unlockedEngravings: p.progression.unlockedEngravings,
+      fateStones: this.consumedFateStones,
+      look: lookOf(p),
+      rating: p.stats.rating,
+      ...(party?.party ? { party: party.party.pid } : {}),
+    };
+    const mm = new Matchmaker(rtdb, this.uid);
+    this.matchmaker = mm;
+    const partySize = party?.isLeader ? party.size : 1;
+    let cancelled = false;
+    this.queueUi.open(joinMid ? party?.size ?? 1 : partySize, () => {
+      cancelled = true;
+      mm.cancel();
+    });
+    const found = await mm.find(seed, {
+      size: partySize,
+      ...(joinMid ? { joinMid } : {}),
+      onReserved: (mid) => {
+        if (party?.isLeader && !joinMid) void party.announceMatch(mid);
+      },
+    }, (st) => this.queueUi.update(st));
+    this.matchmaker = null;
+    this.queueUi.close();
+    if (!found) {
+      if (mm.failure === 'PERMISSION' && !joinMid) {
+        // 온라인 매칭 규칙이 아직 서버에 없으면 봇전으로 (운영자가 규칙을 배포하면 자동으로 온라인)
+        this.lobby.setToast('온라인 매칭을 쓸 수 없어서 봇전으로 시작할게요.');
+        await this.startLocalTournament(useFateStones);
+      } else if (!cancelled) {
+        this.lobby.setToast('경기를 찾지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+      }
+      return;
+    }
+    this.enterMatch(found.transport, 'TOURNAMENT');
+    try {
+      await found.transport.joinArena();
+    } catch (err) {
+      this.backToLobby();
+      this.lobby.setToast(`경기에 들어가지 못했어요. ${describeError(err)}`);
+    }
+  }
+
+  private async startPractice(): Promise<void> {
     const p = this.profile;
     if (!p) return;
+    onMatchStartGesture();
+    if (!(await this.ensureEngine())) return;
+    const { LocalBotTransport } = await this.loadMatchCode();
     const t = new LocalBotTransport();
     this.consumedFateStones = 0;
     this.enterMatch(t, 'PRACTICE');
@@ -187,7 +308,22 @@ export class LobbyAppController {
     });
   }
 
-  private enterMatch(t: LocalBotTransport, mode: 'TOURNAMENT' | 'PRACTICE'): void {
+  /** 전투 엔진이 아직이면 받기 (보통 로비에 있는 동안 미리 받아져 있다) */
+  private async ensureEngine(): Promise<boolean> {
+    let slow = 0;
+    try {
+      slow = window.setTimeout(() => this.lobby.setToast('⚔️ 전투 화면 불러오는 중…'), 250);
+      await Promise.all([this.shell.prepareMatch(), this.loadMatchCode()]);
+      return true;
+    } catch (err) {
+      this.lobby.setToast(`전투 화면을 불러오지 못했어요. 새로고침해 주세요. (${describeError(err)})`);
+      return false;
+    } finally {
+      window.clearTimeout(slow);
+    }
+  }
+
+  private enterMatch(t: IMatchTransport, mode: 'TOURNAMENT' | 'PRACTICE'): void {
     this.leaveMatch();
     this.transport = t;
     this.lobby.hide();

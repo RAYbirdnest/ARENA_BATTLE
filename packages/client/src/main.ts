@@ -1,7 +1,6 @@
 import './styles/base.css';
 import './styles/hud.css';
 import './styles/system.css';
-import Phaser from 'phaser';
 import { ARCANE_ARTS } from '@augmentia/shared/data/arcaneArts';
 import { COMBAT_RULES, JobId, MATCH_RULES, SIM } from '@augmentia/shared/data/constants';
 import { getJobSkills } from '@augmentia/shared/data/skills';
@@ -12,7 +11,8 @@ import { MatchPublicState, TournamentPlayer } from '@augmentia/shared/simulation
 import { collectAugments } from '@augmentia/shared/simulation/augmentEngine';
 import { JOBS } from '@augmentia/shared/data/jobs';
 import { LobbyAppController, MatchMountOptions } from './app/LobbyAppController';
-import { ArenaScene } from './engine/ArenaScene';
+import type { ArenaScene } from './engine/ArenaScene';
+import type { Engine } from './engine/gameEngine';
 import { InputController } from './input/InputController';
 import { PrepOverlayView } from './ui/PrepOverlayView';
 import { StandingsView } from './ui/StandingsView';
@@ -30,22 +30,27 @@ import { QuickChatUI } from './ui/QuickChatUI';
 import { bootScreen } from './ui/BootScreen';
 import { guide } from './ui/GuideView';
 import { controlLayout } from './ui/ControlLayout';
+import { screenMode } from './ui/ScreenMode';
 
 const uiMount = document.body;
-const arenaScene = new ArenaScene();
 
-const game = new Phaser.Game({
-  type: Phaser.AUTO,
-  parent: 'game-root',
-  backgroundColor: '#0b0c12',
-  antialias: true,
-  scale: {
-    mode: Phaser.Scale.RESIZE,
-    width: window.innerWidth,
-    height: window.innerHeight,
-  },
-  scene: [arenaScene],
-});
+// ---------------------------------------------------------------- 전투 엔진 (나눠 받기)
+// Phaser는 크기가 커서 로비를 먼저 띄우고 뒤에서 받는다. 경기를 시작할 때 아직이면 기다린다.
+let engine: Engine | null = null;
+let enginePromise: Promise<Engine> | null = null;
+/** 엔진을 받기 전에는 경기가 없으므로 이 함수들은 경기 중에만 불린다 */
+const scene = (): ArenaScene => {
+  if (!engine) throw new Error('ENGINE_NOT_LOADED');
+  return engine.scene;
+};
+const isSpectatingNow = (): boolean => engine?.scene.isSpectating ?? false;
+function loadEngine(): Promise<Engine> {
+  enginePromise ??= import('./engine/gameEngine').then(({ createEngine }) => {
+    engine = createEngine('game-root');
+    return engine;
+  });
+  return enginePromise;
+}
 
 // 터치 기기면 처음부터 모바일 조작을 보여 준다
 if (window.matchMedia('(pointer: coarse)').matches) {
@@ -174,7 +179,7 @@ function updateCombatHud(snap: CompactRingSnapshot, mySlotId: number): void {
   updateMyHp(me ? readCompactUnit(me) : null);
   if (!me) {
     // 관전 중: 다른 판의 경과 시간
-    if (arenaScene.isSpectating) {
+    if (isSpectatingNow()) {
       const round = lastState ? `R${lastState.round} · ` : '';
       setTxt('txt-status', snap.r >= 0 ? `👀 ${round}판 끝` : `👀 관전 · ${round}${(snap.t / SIM.TICK_RATE).toFixed(1)}s`);
     }
@@ -213,7 +218,7 @@ function onMatchState(state: MatchPublicState, mySlotId: number): void {
   if (state.phase === 'PREP') setTxt('txt-status', out ? `👀 R${state.round} 정비 중 · 다음 전투를 기다려요` : `R${state.round} 정비`);
   else if (state.phase === 'ROUND_RESULT') setTxt('txt-status', `R${state.round} 결과`);
   else if (state.phase === 'ENDED' && out) setTxt('txt-status', `👑 ${winnerName(state)} 우승 · 대회 종료`);
-  document.body.classList.toggle('spectating', out || arenaScene.isSpectating);
+  document.body.classList.toggle('spectating', out || isSpectatingNow());
   refreshSpectateBar();
 }
 
@@ -224,7 +229,7 @@ function winnerName(state: MatchPublicState): string {
 /** 채팅 기록에 쓸 선수 이름 */
 function playerName(slot: number): string {
   if (slot === MATCH_RULES.ECHO_SLOT) return '영혼 잔상';
-  return lastState?.players.find((p) => p.slotId === slot)?.name ?? arenaScene.nameOf(slot) ?? `플레이어 ${slot}`;
+  return lastState?.players.find((p) => p.slotId === slot)?.name ?? engine?.scene.nameOf(slot) ?? `플레이어 ${slot}`;
 }
 
 const quickChat = new QuickChatUI((chatId) => activeTransport?.sendChat?.(chatId));
@@ -266,7 +271,7 @@ function onMatchEvent(e: MatchEvent, mySlotId: number): void {
       } else if (e.phase === 'ENDED' && isEliminated()) {
         // 매치 상태(우승자)는 이 이벤트 바로 뒤에 온다
         window.setTimeout(() => {
-          if (lastState) arenaScene.announce(`👑 ${winnerName(lastState)} 우승!`, '#feca57', '대회가 끝났어요 · 나가기를 누르면 로비로 가요', 5000);
+          if (lastState) scene().announce(`👑 ${winnerName(lastState)} 우승!`, '#feca57', '대회가 끝났어요 · 나가기를 누르면 로비로 가요', 5000);
         }, 50);
       }
       break;
@@ -293,7 +298,7 @@ function refreshSpectateBar(): void {
     return;
   }
   const myActive = myRing !== null && !myRingEnded;
-  if (myActive && !arenaScene.isSpectating) {
+  if (myActive && !isSpectatingNow()) {
     spectateBar.hide();
     return;
   }
@@ -323,9 +328,9 @@ function buildStats(p: TournamentPlayer, round: number): ReadStats {
 }
 
 function statsData(): StatsData | null {
-  const view = arenaScene.statsView();
+  const view = engine?.scene.statsView() ?? null;
   if (view) {
-    const spectating = arenaScene.isSpectating;
+    const spectating = isSpectatingNow();
     return {
       title: spectating ? '👀 관전 스탯' : '📊 전투 스탯',
       showDamage: true,
@@ -387,7 +392,7 @@ function mountMatch(transport: IMatchTransport, opts: MatchMountOptions): void {
   // 연습전은 상태(정비 · 전투) 알림 없이 바로 전투라 전투 중으로 시작한다
   tooltips.setCombatActive(true);
   setTxt('txt-status', opts.mode === 'PRACTICE' ? '🤖 1v1 연습전' : '⚔️ 8인 아레나');
-  arenaScene.attachTransport({
+  scene().attachTransport({
     transport,
     inputCtrl: activeInput,
     hooks: {
@@ -402,7 +407,7 @@ function mountMatch(transport: IMatchTransport, opts: MatchMountOptions): void {
 }
 
 function unmountMatch(): void {
-  arenaScene.detachTransport();
+  engine?.scene.detachTransport();
   activeInput?.destroy();
   activeInput = null;
   unbindAudio?.();
@@ -469,14 +474,33 @@ const firebaseConfig = {
 };
 
 tooltips.install();
+screenMode.install();
 // 저장해 둔 모바일 버튼 배치
 controlLayout.apply();
 const app = new LobbyAppController();
 void audioManager.preloadConfiguredAssets();
-app.boot(firebaseConfig, uiMount, { mountMatch, unmountMatch }).catch((err: unknown) => {
-  console.error(err);
-  bootScreen.fail(err);
-});
+app
+  .boot(firebaseConfig, uiMount, { mountMatch, unmountMatch, prepareMatch: () => loadEngine().then(() => undefined) })
+  .then(() => {
+    // 로비가 뜬 뒤 쉬는 틈에 전투 엔진을 미리 받아 둔다
+    const idle = (window as unknown as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 800));
+    idle(() => {
+      void loadEngine();
+      app.prefetchMatchCode();
+    });
+  })
+  .catch((err: unknown) => {
+    console.error(err);
+    bootScreen.fail(err);
+  });
 
 // 개발 중 확인용
-(window as unknown as { __augmentia?: unknown }).__augmentia = { game, app, arenaScene };
+(window as unknown as { __augmentia?: unknown }).__augmentia = {
+  app,
+  get game() {
+    return engine?.game;
+  },
+  get arenaScene() {
+    return engine?.scene;
+  },
+};

@@ -96,6 +96,8 @@ export class ArenaScene extends Phaser.Scene {
   private prev: CompactRingSnapshot | null = null;
   private curr: CompactRingSnapshot | null = null;
   private currAt = 0;
+  /** 스냅샷이 오는 간격 (로컬 50ms, 온라인 참가자 약 100ms) — 이 시간에 걸쳐 앞 모습에서 지금 모습으로 옮긴다 */
+  private snapIntervalMs = SNAPSHOT_MS;
   private fx = new Map<number, UnitFx>();
   private lastWinnerShown = -2;
 
@@ -390,7 +392,7 @@ export class ArenaScene extends Phaser.Scene {
     this.uiG.clear();
     const snap = this.curr;
     if (snap && this.ring) {
-      const alpha = Phaser.Math.Clamp((performance.now() - this.currAt) / SNAPSHOT_MS, 0, 1);
+      const alpha = Phaser.Math.Clamp((performance.now() - this.currAt) / this.snapIntervalMs, 0, 1);
       this.updateLook();
       this.updateCountdown();
       this.drawBarrier(snap.b);
@@ -417,9 +419,15 @@ export class ArenaScene extends Phaser.Scene {
   // ---------------------------------------------------------------- 수신
 
   private onSnapshot(snap: CompactRingSnapshot): void {
+    const at = performance.now();
+    // 같은 판에서 이어지는 스냅샷이면 도착 간격을 부드럽게 따라간다 (네트워크 흔들림 흡수)
+    if (this.curr && snap.t > this.curr.t && this.currAt > 0) {
+      const dt = Phaser.Math.Clamp(at - this.currAt, SNAPSHOT_MS, 250);
+      this.snapIntervalMs = this.snapIntervalMs * 0.8 + dt * 0.2;
+    }
     this.prev = this.curr ?? snap;
     this.curr = snap;
-    this.currAt = performance.now();
+    this.currAt = at;
     const me = snap.u[this.mySlot];
     const alive = me ? readCompactUnit(me).hp > 0 : false;
     this.opts?.inputCtrl.setEnabled(!this.spectating && !this.inCountdown && snap.r < 0 && alive && this.ring !== null);

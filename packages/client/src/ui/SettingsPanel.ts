@@ -8,18 +8,20 @@ import { controlLayout } from './ControlLayout';
 
 type Choice<K extends keyof GameSettings> = { key: K; label: string; options: [GameSettings[K], string][]; hint?: string };
 
-const CHOICES: Choice<'cameraFollow' | 'zoom' | 'castMode'>[] = [
+const CHOICES: Choice<'cameraFollow' | 'zoom' | 'castMode' | 'orientation'>[] = [
   { key: 'cameraFollow', label: '카메라 따라가기', options: [['smooth', '부드럽게'], ['normal', '보통'], ['snappy', '빠르게']], hint: '부드럽게 할수록 화면 흔들림(멀미)이 줄어요' },
   { key: 'zoom', label: '화면 확대', options: [['near', '가깝게'], ['normal', '보통'], ['far', '멀리']] },
   { key: 'castMode', label: '스킬 시전 (PC)', options: [['release', '누르고 떼기'], ['press', '누르면 바로']], hint: '누르고 떼기: 누르는 동안 범위가 보이고 떼면 시전' },
+  { key: 'orientation', label: '화면 방향 (모바일)', options: [['auto', '자동'], ['landscape', '가로'], ['portrait', '세로']], hint: '전체 화면이나 홈 화면 앱에서만 고정돼요' },
 ];
 
-const TOGGLES: { key: 'cameraLookAhead' | 'showDamageNumbers' | 'showTooltips' | 'showChat' | 'chatFilter'; label: string }[] = [
+const TOGGLES: { key: 'cameraLookAhead' | 'showDamageNumbers' | 'showTooltips' | 'showChat' | 'chatFilter' | 'autoFullscreen'; label: string }[] = [
   { key: 'cameraLookAhead', label: '바라보는 쪽 미리 보기' },
   { key: 'showDamageNumbers', label: '피해 숫자 표시' },
   { key: 'showTooltips', label: '설명 툴팁' },
   { key: 'showChat', label: '인게임 채팅 · 말풍선 보기' },
   { key: 'chatFilter', label: '채팅 욕설 가리기' },
+  { key: 'autoFullscreen', label: '경기 시작 때 전체 화면 (모바일)' },
 ];
 
 export class SettingsPanel {
@@ -73,6 +75,9 @@ export class SettingsPanel {
         <section>
           <h4>🎥 카메라 · 화면</h4>
           ${CHOICES.slice(0, 2).map((c) => this.choiceRow(c, s)).join('')}
+          ${this.choiceRow(CHOICES[3]!, s)}
+          ${this.toggleRow(TOGGLES[TOGGLES.length - 1]!, s)}
+          <div class="set-row set-help set-fs"><button class="set-help-btn" data-fullscreen>⛶ 전체 화면 켜기 · 끄기</button></div>
           ${this.toggleRow(TOGGLES[0]!, s)}
         </section>
 
@@ -89,7 +94,7 @@ export class SettingsPanel {
 
         <section>
           <h4>🖥️ 표시</h4>
-          ${TOGGLES.slice(1).map((t) => this.toggleRow(t, s)).join('')}
+          ${TOGGLES.slice(1, -1).map((t) => this.toggleRow(t, s)).join('')}
         </section>
 
         <section>
@@ -105,7 +110,7 @@ export class SettingsPanel {
     this.bind();
   }
 
-  private choiceRow(c: Choice<'cameraFollow' | 'zoom' | 'castMode'>, s: GameSettings): string {
+  private choiceRow(c: Choice<'cameraFollow' | 'zoom' | 'castMode' | 'orientation'>, s: GameSettings): string {
     return `
       <div class="set-row">
         <span>${c.label}${c.hint ? `<small>${c.hint}</small>` : ''}</span>

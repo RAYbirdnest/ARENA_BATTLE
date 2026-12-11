@@ -7,7 +7,7 @@ import { MatchPhase, MatchPublicState } from '../simulation/matchDirector';
 // 클라이언트 ↔ 매치 서버 공용 계약 (가이드 5장 규칙 2)
 //
 // 클라이언트 UI와 Phaser 씬은 이 인터페이스로만 매치와 통신한다.
-// 구현체: LocalBotTransport(로컬 연습전) · FirebaseMatchTransport(1단계) · ColyseusMatchTransport(2단계)
+// 구현체: LocalBotTransport(로컬 봇전) · OnlineMatchTransport(Firebase 1단계, 방장 브라우저가 MatchHost 실행) · ColyseusMatchTransport(2단계, 서버가 MatchHost 실행)
 // 구현체를 바꿔도 이 파일과 UI 코드는 그대로다.
 // =============================================================================
 

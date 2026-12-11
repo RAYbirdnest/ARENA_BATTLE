@@ -26,6 +26,10 @@ export interface GameSettings {
   showChat: boolean;
   /** 채팅 욕설 가리기 */
   chatFilter: boolean;
+  /** 모바일 화면 방향 고정 (전체 화면 · 홈 화면 앱에서만 적용) */
+  orientation: 'auto' | 'landscape' | 'portrait';
+  /** 모바일에서 경기를 시작하면 전체 화면으로 */
+  autoFullscreen: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -41,6 +45,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   joystickSensitivity: 1,
   showChat: true,
   chatFilter: true,
+  orientation: 'auto',
+  autoFullscreen: true,
 };
 
 const KEY = 'augmentia.settings.v1';

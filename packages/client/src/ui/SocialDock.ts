@@ -9,6 +9,7 @@
 import '../styles/social.css';
 import { hasProfanity, maskProfanity, SOCIAL_RULES } from '@augmentia/shared/domain/social';
 import { ChatMessage, RequestResult, SocialService } from '../net/socialService';
+import type { PartyService } from '../net/online/PartyService';
 import { escapeHtml } from './html';
 import { settings } from '../settings';
 
@@ -32,6 +33,8 @@ function errText(err: unknown): string {
   if (m === 'TOO_FAST') return '조금 천천히 보내 주세요 (1.5초)';
   if (m === 'EMPTY') return '';
   if (m === 'SOCIAL_OFFLINE') return '온라인 연결이 필요해요';
+  if (m === 'NOT_LEADER') return '파티장만 초대할 수 있어요';
+  if (m === 'PARTY_FULL') return '파티가 꽉 찼어요 (8명)';
   if (/permission|PERMISSION_DENIED/i.test(m)) return '보낼 수 없어요 (연결 · 차단 · 이용 제한을 확인해 주세요)';
   return `오류가 났어요: ${m}`;
 }
@@ -53,6 +56,8 @@ export class SocialDock {
   private lastBodyHtml = '';
   private menu: HTMLDivElement;
   private noticeTimer = 0;
+
+  private party: PartyService | null = null;
 
   constructor(private readonly svc: SocialService) {
     this.fab = document.createElement('button');
@@ -102,6 +107,13 @@ export class SocialDock {
     this.render();
   }
 
+  /** 파티 (온라인일 때만) */
+  attachParty(party: PartyService): void {
+    this.party = party;
+    party.onChange(() => this.render());
+    this.render();
+  }
+
   toggle(): void {
     this.panel.classList.toggle('open');
     if (this.panel.classList.contains('open')) {
@@ -147,7 +159,7 @@ export class SocialDock {
 
   private render(force = false): void {
     const svc = this.svc;
-    const badge = svc.status === 'READY' ? svc.badgeCount : 0;
+    const badge = svc.status === 'READY' ? svc.badgeCount + (this.party?.invites.length ?? 0) : 0;
     this.fab.innerHTML = `💬${badge > 0 ? `<span class="sf-badge">${badge}</span>` : ''}`;
     const fb = this.panel.querySelector('.sd-badge');
     if (fb) fb.textContent = badge > 0 ? String(badge) : '';
@@ -228,7 +240,23 @@ export class SocialDock {
     const order = (p: 'lobby' | 'match' | null) => (p === 'lobby' ? 0 : p === 'match' ? 1 : 2);
     const friends = [...svc.friends.values()].sort((a, b) => Number(b.unread) - Number(a.unread) || order(a.presence) - order(b.presence) || a.name.localeCompare(b.name));
     const presText = (p: 'lobby' | 'match' | null) => (p === 'match' ? '게임 중' : p === 'lobby' ? '접속 중' : '오프라인');
+    const party = this.party;
+    const inParty = new Set(party?.party?.members.map((m) => m.uid) ?? []);
+    const canInvite = !!party && (!party.party || party.isLeader) && party.size < 8;
+    const partyHtml = !party ? '' : `
+      ${party.invites.length ? `<h4>🎮 파티 초대</h4>${party.invites.map((i) => `
+        <div class="sd-row sd-invite">
+          <span class="sd-who">${escapeHtml(i.name)}<em>같이 하자고 해요</em></span>
+          <button class="sd-mini primary" data-paccept="${escapeHtml(i.pid)}">수락</button>
+          <button class="sd-mini" data-pdecline="${escapeHtml(i.pid)}">거절</button>
+        </div>`).join('')}` : ''}
+      ${party.party ? `<div class="sd-party">
+        <div class="sd-party-head">🎮 파티 ${party.party.members.length}/8 <button class="sd-mini" data-pleave>${party.isLeader ? '해산' : '나가기'}</button></div>
+        <div class="sd-party-members">${party.party.members.map((m) => `<span class="sd-pm">${m.uid === party.party!.leader ? '👑 ' : ''}${escapeHtml(m.name)}</span>`).join('')}</div>
+        <small>${party.isLeader ? '8인 아레나를 누르면 파티원과 같은 경기에 들어가요' : '파티장이 8인 아레나를 시작하면 같이 들어가요'}</small>
+      </div>` : ''}`;
     return `
+      ${partyHtml}
       <div class="sd-mycode">
         내 친구 코드 <strong>#${escapeHtml(svc.myCode)}</strong>
         <button class="sd-mini" data-copy>복사</button>
@@ -252,6 +280,7 @@ export class SocialDock {
           <span class="sd-dot ${f.presence ?? 'off'}" title="${presText(f.presence)}"></span>
           <span class="sd-who">${escapeHtml(f.name)}<small>#${escapeHtml(f.code)}</small><em>${presText(f.presence)}</em></span>
           ${f.unread ? '<span class="sd-new">새 메시지</span>' : ''}
+          ${canInvite && f.presence === 'lobby' && !inParty.has(f.uid) ? `<button class="sd-mini" data-pinvite="${escapeHtml(f.uid)}" title="파티에 초대해서 같은 경기로">🎮 초대</button>` : ''}
           <button class="sd-mini primary" data-dm="${escapeHtml(f.uid)}">대화</button>
           <button class="sd-mini" data-user="${escapeHtml(f.uid)}" data-uname="${escapeHtml(f.name)}" data-ufriend="1">⋯</button>
         </div>`).join('') : '<div class="sd-empty small">아직 친구가 없어요. 친구 코드를 주고받아 보세요.</div>'}
@@ -294,6 +323,20 @@ export class SocialDock {
       });
       return;
     }
+    const pinv = el('[data-pinvite]');
+    if (pinv && this.party) return void this.run(() => this.party!.invite(pinv.dataset.pinvite!), '파티 초대를 보냈어요');
+    const pacc = el('[data-paccept]');
+    const findInv = (pid: string | undefined) => this.party?.invites.find((i) => i.pid === pid);
+    if (pacc && this.party) {
+      const inv = findInv(pacc.dataset.paccept);
+      if (inv) return void this.run(() => this.party!.accept(inv), '파티에 들어갔어요');
+    }
+    const pdec = el('[data-pdecline]');
+    if (pdec && this.party) {
+      const inv = findInv(pdec.dataset.pdecline);
+      if (inv) return void this.run(() => this.party!.decline(inv));
+    }
+    if (el('[data-pleave]') && this.party) return void this.run(() => this.party!.leave(), '파티에서 나왔어요');
     const acc = el('[data-accept]');
     if (acc) return void this.run(() => svc.accept(acc.dataset.accept!), '친구가 되었어요!');
     const dec = el('[data-decline]');

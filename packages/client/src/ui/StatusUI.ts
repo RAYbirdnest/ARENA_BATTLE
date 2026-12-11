@@ -7,6 +7,7 @@
 
 import { getServerNowMs } from '../net/firebaseClient';
 import { NO_STATUS, ServerStatus } from '../net/serverStatus';
+import { InstallOffer, screenMode } from './ScreenMode';
 
 const NOTICE_SEEN_KEY = 'augmentia.noticeSeen';
 const DEFAULT_MAINT_MSG = '더 나은 게임을 위해 서버를 점검하고 있어요. 잠시 뒤에 다시 와 주세요.';
@@ -35,6 +36,7 @@ export class StatusUI {
   private inMatch = false;
   private maintShown = false;
   private newVersion = false;
+  private install: InstallOffer = null;
   private tick = 0;
 
   private readonly maint: HTMLDivElement;
@@ -69,10 +71,18 @@ export class StatusUI {
         this.renderBars();
       } else if (t.closest('[data-reload]')) {
         location.reload();
+      } else if (t.closest('[data-install]') && this.install?.kind === 'prompt') {
+        void this.install.run();
+      } else if (t.closest('[data-install-close]')) {
+        screenMode.dismissOffer();
       }
     });
     window.addEventListener('resize', () => this.syncBarHeight());
     window.addEventListener('offline', () => this.setConnected(false, true));
+    screenMode.onOffer((o) => {
+      this.install = o;
+      this.renderBars();
+    });
   }
 
   get isMaintenance(): boolean {
@@ -176,7 +186,10 @@ export class StatusUI {
     const notice = s.notice && !s.maintenance && seen !== hashText(s.notice);
     this.bars.innerHTML = `
       ${notice ? `<div class="sys-bar ${s.noticeLevel === 'warn' ? 'warn' : ''}"><span class="sys-bar-icon">📢</span><span class="sys-bar-text"></span><button class="sys-bar-btn" data-notice-close aria-label="공지 닫기">✕</button></div>` : ''}
-      ${this.newVersion ? `<div class="sys-bar new"><span class="sys-bar-icon">✨</span><span>새 버전이 나왔어요</span><button class="sys-bar-btn strong" data-reload>새로고침</button></div>` : ''}`;
+      ${this.newVersion ? `<div class="sys-bar new"><span class="sys-bar-icon">✨</span><span>새 버전이 나왔어요</span><button class="sys-bar-btn strong" data-reload>새로고침</button></div>` : ''}
+      ${this.install && !s.maintenance ? `<div class="sys-bar install"><span class="sys-bar-icon">📲</span><span class="sys-bar-text">${
+        this.install.kind === 'prompt' ? '홈 화면에 추가하면 주소창 없이 전체 화면으로 할 수 있어요' : '공유 버튼 → <b>홈 화면에 추가</b>하면 전체 화면으로 할 수 있어요'
+      }</span>${this.install.kind === 'prompt' ? '<button class="sys-bar-btn strong" data-install>추가</button>' : ''}<button class="sys-bar-btn" data-install-close aria-label="닫기">✕</button></div>` : ''}`;
     const t = this.bars.querySelector('.sys-bar-text');
     if (t) t.textContent = s.notice;
     this.syncBarHeight();

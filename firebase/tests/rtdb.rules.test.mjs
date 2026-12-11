@@ -200,6 +200,94 @@ await test('[거부] 서버 상태 바꾸기 (점검 끄기)', async () => {
   await assertFails(anon().ref('status').remove());
 });
 
+// --- 온라인 매칭 · 매치 (방장 · 이어받기)
+const M = 'm1';
+const meta = (host, extra = {}) => ({ host, epoch: 0, createdAt: Date.now(), startAt: Date.now() + 20000, state: 'waiting', ...extra });
+const running = (host, extra = {}) => ({
+  [`matches/${M}/meta`]: meta(host, { state: 'running', beat: Date.now(), ...extra }),
+  [`matches/${M}/lobby/${A}`]: { seed: '{}', at: Date.now() },
+  [`matches/${M}/lobby/${B}`]: { seed: '{}', at: Date.now() },
+  [`matches/${M}/seats/${A}`]: 0,
+  [`matches/${M}/seats/${B}`]: 1,
+  [`matches/${M}/conn/${A}`]: true,
+  [`matches/${M}/conn/${B}`]: true,
+});
+await test('[허용] 열린 매치 자리 예약 / [거부] 9명', async () => {
+  await assertSucceeds(db(A).ref('mm/open').set({ mid: M, host: A, createdAt: Date.now(), startAt: Date.now() + 20000, count: 1 }));
+  await assertFails(db(A).ref('mm/open/count').set(9));
+});
+await test('[허용] 매치 만들기(방장=나) / [거부] 남을 방장으로', async () => {
+  await assertSucceeds(db(A).ref(`matches/${M}/meta`).set(meta(A)));
+  await assertFails(db(B).ref(`matches/m2/meta`).set(meta(A)));
+});
+await test('[허용] 대기 중 들어가기 / [거부] 시작한 매치에 들어가기', async () => {
+  await seed({ [`matches/${M}/meta`]: meta(A) });
+  await assertSucceeds(db(B).ref(`matches/${M}/lobby/${B}`).set({ seed: '{"name":"밥"}', at: NOW }));
+  await seed({ [`matches/${M}/meta/state`]: 'running' });
+  await assertFails(db(C).ref(`matches/${M}/lobby/${C}`).set({ seed: '{}', at: NOW }));
+});
+await test('[거부] 들어오지 않은 사람이 매치 읽기 / [허용] 들어온 사람', async () => {
+  await seed(running(A));
+  await assertFails(db(C).ref(`matches/${M}/state`).get());
+  await assertSucceeds(db(B).ref(`matches/${M}/state`).get());
+});
+await test('[허용] 방장만 상태 · 판 쓰기 / [거부] 참가자가 상태 쓰기', async () => {
+  await seed(running(A));
+  await assertSucceeds(db(A).ref(`matches/${M}/state`).set('{"phase":"PREP"}'));
+  await assertSucceeds(db(A).ref(`matches/${M}/rings/r1-0`).set('{"s":{}}'));
+  await assertFails(db(B).ref(`matches/${M}/state`).set('{"phase":"ENDED"}'));
+  await assertFails(db(B).ref(`matches/${M}/seats/${B}`).set(0));
+});
+await test('[허용] 자리 있는 사람 입력 · 명령 / [거부] 남의 입력 · 남의 명령 지우기', async () => {
+  await seed(running(A));
+  await assertSucceeds(db(B).ref(`matches/${M}/in/${B}`).set('{"mx":1}'));
+  await assertFails(db(B).ref(`matches/${M}/in/${A}`).set('{"mx":1}'));
+  await assertFails(db(C).ref(`matches/${M}/in/${C}`).set('{"mx":1}'));
+  await assertSucceeds(db(B).ref(`matches/${M}/cmd/${B}/c1`).set('{"q":1}'));
+  await assertFails(db(C).ref(`matches/${M}/cmd/${B}/c1`).remove());
+  await assertSucceeds(db(A).ref(`matches/${M}/cmd/${B}/c1`).remove());
+});
+await test('[거부] 방장이 살아 있으면 이어받기 / [허용] 방장 연결이 끊기면 epoch+1로', async () => {
+  await seed(running(A));
+  await assertFails(db(B).ref(`matches/${M}/meta`).update({ host: B, epoch: 1 }));
+  await seed({ [`matches/${M}/conn/${A}`]: null });
+  await assertFails(db(B).ref(`matches/${M}/meta`).update({ host: B, epoch: 5 }));
+  await assertSucceeds(db(B).ref(`matches/${M}/meta`).update({ host: B, epoch: 1 }));
+});
+await test('[허용] 하트비트가 6초 넘게 멈추면 이어받기 / [거부] 자리 없는 사람', async () => {
+  await seed(running(A, { beat: Date.now() - 10000 }));
+  await assertFails(db(C).ref(`matches/${M}/meta`).update({ host: C, epoch: 1 }));
+  await assertSucceeds(db(B).ref(`matches/${M}/meta`).update({ host: B, epoch: 1 }));
+});
+await test('[허용] 매치 채팅 / [거부] 남의 이름으로', async () => {
+  await seed(running(A));
+  await assertSucceeds(db(B).ref(`matches/${M}/chat/x1`).set({ uid: B, slot: 1, c: 2, at: NOW }));
+  await assertFails(db(B).ref(`matches/${M}/chat/x2`).set({ uid: A, slot: 0, c: 2, at: NOW }));
+});
+await test('[허용] 2시간 지난 매치 정리 / [거부] 새 매치 지우기', async () => {
+  await seed({ ...running(A), [`mm/index/${M}`]: Date.now() - 3 * 3600 * 1000, [`matches/m3/meta`]: meta(A), [`mm/index/m3`]: Date.now() });
+  await assertSucceeds(db(C).ref(`matches/${M}`).remove());
+  await assertFails(db(C).ref(`matches/m3`).remove());
+});
+
+// --- 파티
+await test('[허용] 파티 만들고 친구 초대 / [거부] 친구 아닌 사람 초대', async () => {
+  await seed({ [`social/${B}/friends/${A}`]: { since: Date.now() } });
+  await assertSucceeds(db(A).ref('parties/p1').set({ leader: A, createdAt: Date.now(), members: { [A]: { name: '앨리스', at: NOW } } }));
+  await assertSucceeds(db(A).ref(`social/${B}/partyInvite/p1`).set({ from: A, name: '앨리스', at: NOW }));
+  await assertFails(db(A).ref(`social/${C}/partyInvite/p1`).set({ from: A, name: '앨리스', at: NOW }));
+});
+await test('[허용] 초대받은 사람 들어가기 / [거부] 초대 없이 들어가기 · 파티장이 아닌 사람이 매치 알림', async () => {
+  await seed({
+    'parties/p1': { leader: A, createdAt: Date.now(), members: { [A]: { name: '앨리스', at: Date.now() } } },
+    [`social/${B}/partyInvite/p1`]: { from: A, name: '앨리스', at: Date.now() },
+  });
+  await assertSucceeds(db(B).ref(`parties/p1/members/${B}`).set({ name: '밥', at: NOW }));
+  await assertFails(db(C).ref(`parties/p1/members/${C}`).set({ name: '캐럴', at: NOW }));
+  await assertFails(db(B).ref('parties/p1/match').set({ mid: 'm9', at: NOW }));
+  await assertSucceeds(db(A).ref('parties/p1/match').set({ mid: 'm9', at: NOW }));
+});
+
 // ---------------------------------------------------------------- 결과
 await env.cleanup();
 const failed = results.filter((r) => !r.ok);

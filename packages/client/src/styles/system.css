@@ -612,3 +612,106 @@ body.ctrl-edit #ctrl-editor::before {
   background: rgba(255, 216, 107, 0.15);
   cursor: grabbing;
 }
+
+/* ---------------------------------------------------------------- 전체 화면 · 홈 화면에 추가 (ScreenMode.ts) */
+.sys-bar.install {
+  background: #2b2247;
+}
+
+.sys-bar.install b {
+  color: var(--accent-gold);
+}
+
+/* 전체 화면을 지원하지 않는 곳(아이폰 사파리 · 홈 화면 앱)에서는 ⛶ 버튼을 숨긴다 */
+body:not(.can-fullscreen) [data-fullscreen] {
+  display: none !important;
+}
+
+body.is-fullscreen #btn-fullscreen {
+  color: var(--accent-gold);
+}
+
+/* ---------------------------------------------------------------- 온라인 매칭 대기 (QueueOverlay.ts) */
+#queue-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 10, 16, 0.7);
+}
+
+#queue-overlay.open {
+  display: flex;
+}
+
+.queue-card {
+  width: min(360px, 100%);
+  background: var(--bg-card);
+  border: 2px solid var(--accent-sky);
+  border-radius: var(--radius-lg);
+  padding: 22px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--text-main);
+}
+
+.queue-card h3 {
+  font-size: 17px;
+}
+
+.queue-spinner {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.12);
+  border-top-color: var(--accent-sky);
+  animation: sys-spin 0.9s linear infinite;
+}
+
+.queue-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.queue-dots i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg-control);
+  border: 1px solid var(--border-mid);
+}
+
+.queue-dots i.on {
+  background: var(--accent-sky);
+  border-color: var(--accent-sky);
+}
+
+.queue-count {
+  font-size: 14px;
+}
+
+.queue-count b {
+  color: var(--accent-gold);
+}
+
+.queue-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.queue-cancel {
+  min-width: 140px;
+  min-height: 40px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-mid);
+  background: var(--bg-control);
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}

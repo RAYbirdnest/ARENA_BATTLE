@@ -151,3 +151,41 @@ body.input-touch .qc-grid kbd { display: none; }
 .cl-line .emote { font-size: 16px; }
 .cl-line.fade { opacity: 0; }
 body.input-touch #chat-log { bottom: auto; top: max(96px, calc(env(safe-area-inset-top) + 86px)); max-width: 60vw; }
+
+/* 파티 */
+.sd-party {
+  background: #2b2247;
+  border: 1px solid var(--accent-mythic);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sd-party-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 700;
+}
+.sd-party-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sd-pm {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.sd-party small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.sd-invite {
+  background: rgba(162, 155, 254, 0.12);
+  border-radius: 6px;
+  padding: 5px 6px;
+}

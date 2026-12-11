@@ -19,10 +19,24 @@
   //   dm/{uidA_uidB}/{msgId}        { from, to, text, at }         친구 1:1 (uid 정렬)
   //   reports/{id}                  신고 (쓰기만, 읽기는 콘솔에서)
   //   bans/{uid}                    이용 정지 (콘솔에서 true로 넣으면 채팅 · 신청 불가)
+  //   social/{uid}/partyInvite/{pid} { from, name, at }  파티 초대 (파티장 → 친구)
+  //   parties/{pid}                 { leader, createdAt, members/{uid}: {name, at}, match: {mid, at} }  친구끼리 같이 매칭
+  //   mm/open                       { mid, host, createdAt, startAt, count }  지금 사람을 모으는 매치 하나 (트랜잭션으로 자리 예약)
+  //   mm/index/{mid}                만든 시각 (2시간 지난 매치 정리용)
+  //   matches/{mid}/meta            { host, epoch, createdAt, startAt, state, beat }  방장 · 하트비트 (방장 이어받기)
+  //   matches/{mid}/lobby/{uid}     { seed(json), at }  들어온 사람의 직업 · 비술 · 외형 (대기 중에만)
+  //   matches/{mid}/seats/{uid}     슬롯 번호 (방장이 시작할 때)
+  //   matches/{mid}/conn/{uid}      접속 표시 (끊기면 지워짐 → 방장이 봇으로 대신, 방장이 끊기면 이어받기)
+  //   matches/{mid}/watch/{uid}     지금 보고 있는 판 (방장은 누가 보는 판만 보냄)
+  //   matches/{mid}/state · roster · ringhp · rings/{ringId}   방장만 씀 (JSON 문자열: RTDB가 빈 배열 · null을 지우므로)
+  //   matches/{mid}/in/{uid}        최신 전투 입력 (JSON)
+  //   matches/{mid}/cmd/{uid}/{id}  정비 명령 (JSON, 방장이 처리 후 지움)
+  //   matches/{mid}/chat/{id}       빠른 채팅 { uid, slot, c, at }
   //   status                        서버 상태 { maintenance, maintenanceMessage, maintenanceEnd, notice, noticeLevel }
   //                                 누구나 읽기(로그인 전에도), 쓰기는 콘솔에서만 (firebase/SETUP.md 5단계)
   //
-  // 온라인 매치(매칭 · 링 스냅샷) 경로는 매칭을 만들 때 여기에 추가한다. 그 전까지는 모두 거부.
+  // 온라인 매치는 방장 브라우저가 MatchHost를 돌리고 결과를 여기에 쓴다 (Firebase 1단계).
+  // Colyseus(2단계)로 가면 matches/ · mm/ 경로는 서버가 맡고 여기서 빠진다.
   // ===========================================================================
   "rules": {
     ".read": false,
@@ -97,6 +111,18 @@
             "$x": { ".validate": false }
           }
         },
+        "partyInvite": {
+          ".read": "auth != null && auth.uid === $uid",
+          "$pid": {
+            // 받는 사람이 지우거나(수락 · 거절), 파티장이 친구에게 보내거나 취소
+            ".write": "auth != null && ((!newData.exists() && (auth.uid === $uid || root.child('parties').child($pid).child('leader').val() === auth.uid)) || (newData.exists() && root.child('parties').child($pid).child('leader').val() === auth.uid && root.child('social').child($uid).child('friends').child(auth.uid).exists() && !root.child('bans').child(auth.uid).exists()))",
+            ".validate": "newData.hasChildren(['from', 'name', 'at'])",
+            "from": { ".validate": "newData.val() === auth.uid" },
+            "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+            "at": { ".validate": "newData.val() === now" },
+            "$x": { ".validate": false }
+          }
+        },
         "lastChatAt": {
           ".read": "auth != null && auth.uid === $uid",
           ".write": "auth != null && auth.uid === $uid",
@@ -156,6 +182,137 @@
     "bans": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid"
+      }
+    },
+
+    "parties": {
+      "$pid": {
+        ".read": "auth != null && (data.child('members').child(auth.uid).exists() || root.child('social').child(auth.uid).child('partyInvite').child($pid).exists())",
+        // 만들기: 파티장 본인 / 해산: 파티장
+        ".write": "auth != null && ((!data.exists() && newData.child('leader').val() === auth.uid) || (data.exists() && !newData.exists() && data.child('leader').val() === auth.uid))",
+        ".validate": "newData.hasChildren(['leader', 'createdAt'])",
+        "leader": { ".validate": "newData.isString() && (!data.exists() || data.val() === newData.val())" },
+        "createdAt": { ".validate": "newData.isNumber()" },
+        "members": {
+          "$uid": {
+            // 들어가기: 초대받은 본인(또는 파티장 자신) / 나가기: 본인 / 내보내기: 파티장
+            ".write": "auth != null && ((auth.uid === $uid && (!newData.exists() || root.child('parties').child($pid).child('leader').val() === auth.uid || newData.parent().parent().child('leader').val() === auth.uid || root.child('social').child(auth.uid).child('partyInvite').child($pid).exists())) || (!newData.exists() && root.child('parties').child($pid).child('leader').val() === auth.uid))",
+            ".validate": "newData.hasChildren(['name', 'at'])",
+            "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+            "at": { ".validate": "newData.val() === now" },
+            "$x": { ".validate": false }
+          }
+        },
+        "match": {
+          ".write": "auth != null && root.child('parties').child($pid).child('leader').val() === auth.uid",
+          ".validate": "newData.hasChildren(['mid', 'at'])",
+          "mid": { ".validate": "newData.isString() && newData.val().length <= 40" },
+          "at": { ".validate": "newData.val() === now" },
+          "$x": { ".validate": false }
+        },
+        "$x": { ".validate": false }
+      }
+    },
+
+    "mm": {
+      "open": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".validate": "newData.hasChildren(['mid', 'host', 'createdAt', 'startAt', 'count'])",
+        "mid": { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "host": { ".validate": "newData.isString() && newData.val().length <= 128" },
+        "createdAt": { ".validate": "newData.isNumber()" },
+        "startAt": { ".validate": "newData.isNumber() && newData.val() <= now + 60000" },
+        "count": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 8" },
+        "$x": { ".validate": false }
+      },
+      "index": {
+        ".read": "auth != null",
+        ".indexOn": ".value",
+        "$mid": {
+          // 처음 한 번 기록, 2시간 지나면 누구나 지움
+          ".write": "auth != null && ((!data.exists() && newData.isNumber() && newData.val() <= now + 5000) || (data.exists() && !newData.exists() && data.val() < now - 7200000))"
+        }
+      }
+    },
+
+    "matches": {
+      "$mid": {
+        ".read": "auth != null && data.child('lobby').child(auth.uid).exists()",
+        // 2시간 지난 매치는 누구나 통째로 지움 (정리)
+        ".write": "auth != null && !newData.exists() && root.child('mm').child('index').child($mid).val() < now - 7200000",
+        "meta": {
+          ".read": "auth != null",
+          // 만들기(방장=나, epoch 0) / 방장이 갱신 / 이어받기: 자리가 있는 사람이, 방장 연결이 끊겼거나 하트비트가 6초 넘게 멈췄을 때 epoch+1
+          ".write": "auth != null && ((!data.exists() && newData.child('host').val() === auth.uid && newData.child('epoch').val() === 0) || (data.exists() && data.child('host').val() === auth.uid && newData.child('host').val() === auth.uid && newData.child('epoch').val() === data.child('epoch').val()) || (data.exists() && data.child('host').val() !== auth.uid && newData.child('host').val() === auth.uid && newData.child('epoch').val() === data.child('epoch').val() + 1 && root.child('matches').child($mid).child('seats').child(auth.uid).exists() && (!root.child('matches').child($mid).child('conn').child(data.child('host').val()).exists() || data.child('beat').val() < now - 6000)))",
+          ".validate": "newData.hasChildren(['host', 'epoch', 'createdAt', 'startAt', 'state'])",
+          "host": { ".validate": "newData.isString() && newData.val().length <= 128" },
+          "epoch": { ".validate": "newData.isNumber()" },
+          "createdAt": { ".validate": "newData.isNumber()" },
+          "startAt": { ".validate": "newData.isNumber()" },
+          "state": { ".validate": "newData.val() === 'waiting' || newData.val() === 'running' || newData.val() === 'ended' || newData.val() === 'cancelled'" },
+          "beat": { ".validate": "newData.isNumber() && newData.val() <= now" },
+          "$x": { ".validate": false }
+        },
+        "lobby": {
+          "$uid": {
+            // 대기 중일 때 본인만 들어감 · 나가기는 언제나
+            ".write": "auth != null && auth.uid === $uid && (!newData.exists() || root.child('matches').child($mid).child('meta').child('state').val() === 'waiting')",
+            ".validate": "newData.hasChildren(['seed', 'at'])",
+            "seed": { ".validate": "newData.isString() && newData.val().length <= 3000" },
+            "at": { ".validate": "newData.val() === now" },
+            "$x": { ".validate": false }
+          }
+        },
+        "seats": {
+          ".write": "auth != null && root.child('matches').child($mid).child('meta').child('host').val() === auth.uid",
+          "$uid": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 8" }
+        },
+        "conn": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.val() === true"
+          }
+        },
+        "watch": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.isString() && newData.val().length <= 40"
+          }
+        },
+        "state": { ".write": "auth != null && root.child('matches').child($mid).child('meta').child('host').val() === auth.uid", ".validate": "newData.isString() && newData.val().length <= 60000" },
+        "roster": { ".write": "auth != null && root.child('matches').child($mid).child('meta').child('host').val() === auth.uid", ".validate": "newData.isString() && newData.val().length <= 8000" },
+        "ringhp": { ".write": "auth != null && root.child('matches').child($mid).child('meta').child('host').val() === auth.uid", ".validate": "newData.isString() && newData.val().length <= 4000" },
+        "rings": {
+          "$ring": { ".write": "auth != null && root.child('matches').child($mid).child('meta').child('host').val() === auth.uid", ".validate": "newData.isString() && newData.val().length <= 30000" }
+        },
+        "in": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('matches').child($mid).child('seats').child(auth.uid).exists()",
+            ".validate": "newData.isString() && newData.val().length <= 3000"
+          }
+        },
+        "cmd": {
+          "$uid": {
+            "$c": {
+              // 내가 새로 보내기 / 방장이 처리하고 지우기
+              ".write": "auth != null && ((auth.uid === $uid && !data.exists() && newData.exists() && root.child('matches').child($mid).child('seats').child(auth.uid).exists()) || (!newData.exists() && root.child('matches').child($mid).child('meta').child('host').val() === auth.uid))",
+              ".validate": "newData.isString() && newData.val().length <= 300"
+            }
+          }
+        },
+        "chat": {
+          "$c": {
+            ".write": "auth != null && !data.exists() && newData.exists() && root.child('matches').child($mid).child('lobby').child(auth.uid).exists() && !root.child('bans').child(auth.uid).exists()",
+            ".validate": "newData.hasChildren(['uid', 'slot', 'c', 'at'])",
+            "uid": { ".validate": "newData.val() === auth.uid" },
+            "slot": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 99" },
+            "c": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 199" },
+            "at": { ".validate": "newData.val() === now" },
+            "$x": { ".validate": false }
+          }
+        },
+        "$x": { ".validate": false }
       }
     },
 
