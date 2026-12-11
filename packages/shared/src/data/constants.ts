@@ -37,6 +37,8 @@ export const MATCH_RULES = {
   PREP_MS: 16000,              // 한 판 5~7분 목표에 맞춰 단축 (분석: 25초면 최대 약 10분)
   COMBAT_MAX_MS: 60000,
   RESULT_MS: 3000,
+  /** 사람이 모두 탈락하고 봇만 남았을 때(관전) 정비 시간 */
+  SPECTATOR_PREP_MS: 4000,
   /** 영혼 잔상이 링 시뮬레이션에서 쓰는 슬롯 번호 */
   ECHO_SLOT: 99,
 } as const;

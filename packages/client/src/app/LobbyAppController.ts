@@ -45,7 +45,7 @@ export class LobbyAppController {
   private transport: LocalBotTransport | null = null;
   private offEvents: (() => void) | null = null;
   private consumedFateStones = 0;
-  private pendingSummary: { jobId: JobId; rank: number; roundWins: number; isDailyBonus: boolean } | null = null;
+  private pendingSummary: { jobId: JobId; rank: number; roundWins: number; isDailyBonus: boolean; canSpectate: boolean } | null = null;
 
   get isOnline(): boolean {
     return this.online;
@@ -76,7 +76,7 @@ export class LobbyAppController {
       onChargeFateStone: async () => this.apply(await this.repo.grantFateStone(this.uid)),
       onLoadLeaderboard: () => fetchLeaderboard(),
     });
-    this.result = new MatchResultModal(mount, (doubled) => this.claimResult(doubled));
+    this.result = new MatchResultModal(mount, (doubled, stay) => this.claimResult(doubled, stay));
 
     const services = initFirebase(config);
     this.online = services.online;
@@ -176,7 +176,7 @@ export class LobbyAppController {
   private onMatchEvent(e: MatchEvent): void {
     if (e.type !== 'MATCH_END' || !this.profile) return;
     const isDailyBonus = this.takeDailyBonusSlot();
-    this.pendingSummary = { jobId: this.profile.loadout.selectedJobId, rank: e.placement, roundWins: e.roundWins, isDailyBonus };
+    this.pendingSummary = { jobId: this.profile.loadout.selectedJobId, rank: e.placement, roundWins: e.roundWins, isDailyBonus, canSpectate: e.canSpectate === true };
     // 마지막 장면을 잠깐 보여 준 뒤 결과 창
     window.setTimeout(() => {
       if (!this.pendingSummary) return;
@@ -202,7 +202,8 @@ export class LobbyAppController {
     return rec.count <= DAILY_BONUS_MATCHES;
   }
 
-  private async claimResult(doubled: boolean): Promise<{ soulLevelAfter: number; masteryLevelAfter: number }> {
+  /** stay: 정산만 하고 매치 화면에 남아 관전 (나가기는 확인 없이) */
+  private async claimResult(doubled: boolean, stay = false): Promise<{ soulLevelAfter: number; masteryLevelAfter: number }> {
     const s = this.pendingSummary;
     this.pendingSummary = null;
     const before = this.profile;
@@ -222,7 +223,8 @@ export class LobbyAppController {
       });
       this.profile = res.profile;
       void syncLeaderboard(res.profile);
-      this.backToLobby();
+      if (stay && this.transport) document.body.dataset.matchMode = 'SPECTATOR';
+      else this.backToLobby();
       return {
         soulLevelAfter: res.profile.progression.soulLevel,
         masteryLevelAfter: res.profile.progression.jobMastery[s.jobId]?.level ?? 1,

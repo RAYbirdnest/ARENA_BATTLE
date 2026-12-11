@@ -1,0 +1,122 @@
+/* 스탯 창 · 빌드 카드 · 관전 막대 */
+
+#ring-banner .rb-sub { white-space: pre-line; }
+
+/* 관전 중 · 탈락 후에는 내 조작 칸을 숨긴다 */
+body.spectating #pc-skillbar,
+body.spectating #mobile-controls { display: none !important; }
+
+/* ---------------------------------------------------------------- 스탯 창 */
+#stats-panel {
+  position: fixed;
+  right: max(10px, env(safe-area-inset-right));
+  top: max(60px, calc(env(safe-area-inset-top) + 48px));
+  z-index: 30;
+  display: none;
+  background: rgba(18, 19, 26, 0.92);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-main);
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+  min-width: 220px;
+}
+#stats-panel.open { display: block; }
+body:not(.in-match) #stats-panel { display: none !important; }
+.sp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 10px; }
+.sp-x, .bc-x {
+  background: none; border: none; color: var(--text-muted); font-size: 14px; cursor: pointer; padding: 0 2px;
+}
+.sp-empty { color: var(--text-muted); padding: 6px 0; }
+.sp-table { border-collapse: collapse; width: 100%; }
+.sp-table th, .sp-table td { padding: 2px 6px; text-align: right; white-space: nowrap; }
+.sp-table tbody th { text-align: left; color: var(--text-muted); font-weight: normal; cursor: help; }
+.sp-table thead th { vertical-align: bottom; padding-bottom: 4px; border-bottom: 1px solid var(--border-subtle); }
+.sp-table thead th.mine .sp-name { color: #a5d8ff; }
+.sp-table thead th.enemy .sp-name { color: #ffc9c9; }
+.sp-name { font-weight: bold; max-width: 110px; overflow: hidden; text-overflow: ellipsis; margin-left: auto; }
+.sp-sub { color: var(--text-muted); font-size: 11px; font-weight: normal; }
+.sp-note { font-size: 10px; color: var(--accent-green); font-weight: normal; }
+.sp-note.stale { color: var(--accent-gold); }
+.sp-table tr.sp-sep th, .sp-table tr.sp-sep td { border-top: 1px solid var(--border-subtle); padding-top: 4px; }
+.sp-table td.buff, #stats-panel .buff { color: var(--accent-green); font-weight: bold; }
+.sp-table td.debuff, #stats-panel .debuff { color: var(--accent-red); font-weight: bold; }
+.sp-table td.dim { opacity: 0.55; }
+.sp-foot { margin-top: 6px; font-size: 10px; color: var(--text-muted); }
+body.input-touch #stats-panel { font-size: 11px; top: max(52px, calc(env(safe-area-inset-top) + 44px)); max-height: 55vh; }
+
+/* ---------------------------------------------------------------- 빌드 카드 */
+#build-card {
+  position: fixed;
+  left: 50%;
+  top: 44%;
+  transform: translateX(-50%);
+  z-index: 31;
+  display: none;
+  width: min(340px, calc(100vw - 24px));
+  background: rgba(18, 19, 26, 0.94);
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--text-main);
+  pointer-events: none;
+}
+#build-card.open { display: block; animation: bc-in 0.2s ease-out; }
+#build-card.popup { pointer-events: auto; top: 22%; }
+body:not(.in-match) #build-card { display: none !important; }
+@keyframes bc-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.bc-head { display: flex; justify-content: space-between; align-items: center; }
+#build-card:not(.popup) .bc-x { display: none; }
+.bc-tag { font-size: 11px; color: var(--text-muted); }
+.bc-name { font-size: 16px; font-weight: bold; margin: 2px 0; }
+.bc-name small { font-size: 11px; color: var(--text-muted); font-weight: normal; }
+.bc-sub { color: var(--text-sub); margin-bottom: 6px; }
+.bc-line { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; }
+.bc-line b { color: var(--text-muted); font-weight: normal; margin-right: 4px; min-width: 34px; }
+.bc-badge { background: var(--bg-control); border: 1px solid var(--border-subtle); border-radius: 4px; padding: 1px 6px; }
+.bc-badge.mythic { border-color: var(--accent-mythic); color: var(--accent-mythic); }
+.bc-none { color: var(--text-muted); }
+
+/* ---------------------------------------------------------------- 관전 막대 */
+#spectate-bar {
+  position: fixed;
+  left: 50%;
+  top: max(56px, calc(env(safe-area-inset-top) + 46px));
+  transform: translateX(-50%);
+  z-index: 11;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  background: rgba(18, 19, 26, 0.88);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+  max-width: calc(100vw - 16px);
+}
+#spectate-bar.open { display: flex; }
+body:not(.in-match) #spectate-bar { display: none !important; }
+.sb-btn {
+  background: var(--bg-control); color: #fff; border: 1px solid var(--border-mid); border-radius: 6px;
+  padding: 3px 10px; cursor: pointer; font-size: 13px;
+}
+.sb-mine { font-size: 12px; }
+.sb-label { display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.sb-tag { font-size: 11px; color: var(--text-muted); }
+.sb-name { color: #fff; cursor: pointer; text-decoration: underline dotted; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.sb-name.won { color: var(--accent-gold); }
+.sb-vs { color: var(--text-muted); font-size: 11px; }
+.sb-state { font-size: 11px; color: var(--text-muted); }
+@media (max-width: 480px) {
+  #spectate-bar { font-size: 11px; gap: 4px; }
+  .sb-btn { padding: 2px 7px; font-size: 12px; }
+  .sb-name { max-width: 70px; }
+}
+
+/* 순위판 이름 누르면 빌드 카드 */
+#match-standings .st-row[data-build-slot] { pointer-events: auto; cursor: pointer; }
+#match-standings .st-row[data-build-slot]:hover .st-name { text-decoration: underline; }

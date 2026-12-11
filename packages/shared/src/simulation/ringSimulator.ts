@@ -12,6 +12,7 @@ import {
   CompactRingSnapshot,
   createIdleInput,
   encodeCompactSnapshot,
+  encodeUnitStats,
   RingAction,
   RingEvent,
   RingInput,
@@ -21,11 +22,11 @@ import {
 import {
   collectAugments, createAugmentListener, createBaseAugmentListener, handleAugmentTimer, onAugmentProjectileEnd, writeTotalsToCounters,
 } from './augmentEngine';
-import { updateAutoAttack, updateProjectiles } from './autoAttackSystem';
+import { effectiveAtkSpd, updateAutoAttack, updateProjectiles } from './autoAttackSystem';
 import { tickTimers } from './damage';
-import { startDash, tickDashCharges, updateMovement } from './movementSystem';
-import { checkRingEnd, forfeitRing, updateHazards } from './ringHazardSystem';
-import { emitHook, HookListener, nextId, SimContext } from './simContext';
+import { buffedMoveSpeed, startDash, tickDashCharges, updateMovement } from './movementSystem';
+import { checkRingEnd, effectiveMaxHp, forfeitRing, updateHazards } from './ringHazardSystem';
+import { emitHook, HookListener, nextId, SimContext, sumHook } from './simContext';
 import { createArtListener, handleCast, handleSkillTimer, onSkillProjectileHit, takeDueTimers, updateAreas, updateCasting, updateSkillMove } from './skillSystem';
 import { createRebirthListener, handleRebirthTimer, onRebirthProjectileEnd, updateRebirthEntities } from './rebirthMechanics';
 import { createBasePassiveListener } from './jobPassives';
@@ -142,6 +143,10 @@ export class RingSimulator {
   readonly state: RingState;
   readonly ctx: SimContext;
   private pending = new Map<number, RingAction[]>();
+  /** 다음에 스냅샷에 스탯을 실을 틱 (1초마다) */
+  private nextStatsTick = 0;
+  /** 끝난 뒤 최종 스탯(준 · 받은 피해)을 한 번 실었나 */
+  private endStatsSent = false;
   private castHandler: CastHandler | null = handleCast;
   private timerHandlers: TimerHandler[] = [handleSkillTimer, handleRebirthTimer, handleAugmentTimer];
 
@@ -304,7 +309,35 @@ export class RingSimulator {
     }
   }
 
-  snapshot(): CompactRingSnapshot {
-    return encodeCompactSnapshot(this.state);
+  /**
+   * 네트워크용 압축 스냅샷. 스탯(s)은 1초에 한 번 · 끝났을 때 한 번 · withStats일 때만 싣는다
+   * (관전 대상을 바꿨을 때처럼 바로 스탯이 필요하면 withStats)
+   */
+  snapshot(withStats = false): CompactRingSnapshot {
+    const snap = encodeCompactSnapshot(this.state);
+    const endOnce = this.ended && !this.endStatsSent;
+    if (withStats || endOnce || (!this.ended && this.state.tick >= this.nextStatsTick)) {
+      if (this.ended) this.endStatsSent = true;
+      this.nextStatsTick = this.state.tick + SIM.TICK_RATE;
+      snap.s = this.statsSnapshot();
+    }
+    return snap;
+  }
+
+  /** 슬롯별 스탯 (공속 · 흡혈 · 이속은 지금 걸린 버프 · 디버프 반영) */
+  statsSnapshot(): Record<number, number[]> {
+    const ctx = this.ctx;
+    const out: Record<number, number[]> = {};
+    for (const slot of this.state.slots) {
+      const u = this.state.units[slot];
+      if (!u) continue;
+      out[slot] = encodeUnitStats(u, {
+        maxHp: effectiveMaxHp(u),
+        atkSpd: effectiveAtkSpd(ctx, u),
+        omnivamp: Math.min(0.6, u.stats.omnivamp + sumHook(ctx, (l) => l.bonusOmnivamp?.(ctx, u))),
+        moveSpd: buffedMoveSpeed(ctx, u),
+      });
+    }
+    return out;
   }
 }

@@ -12,9 +12,14 @@ import { emitHook, nowSec, opponentOf, SimContext, sumHook } from './simContext'
 const UNIT_R = SIM.UNIT_RADIUS_PX;
 const FEAR_SPEED_MULT = 0.7;
 
+/** 둔화 · 가속 · 각인 보너스를 반영한 이속 (평타 뒤 감속은 제외 — 스탯 창 표시용) */
+export function buffedMoveSpeed(ctx: SimContext, unit: RingUnitState): number {
+  const spd = unit.stats.moveSpd * getMoveSpeedMultiplier(unit.status);
+  return Math.max(0, spd * (1 + sumHook(ctx, (l) => l.bonusMoveSpdPct?.(ctx, unit))));
+}
+
 export function effectiveMoveSpeed(ctx: SimContext, unit: RingUnitState): number {
-  let spd = unit.stats.moveSpd * getMoveSpeedMultiplier(unit.status);
-  spd *= 1 + sumHook(ctx, (l) => l.bonusMoveSpdPct?.(ctx, unit));
+  let spd = buffedMoveSpeed(ctx, unit);
   if (unit.postAttackSlowSec > 0) spd *= 1 - unit.postAttackSlowPct;
   return Math.max(0, spd);
 }

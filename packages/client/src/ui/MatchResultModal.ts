@@ -9,6 +9,8 @@ export interface MatchSummaryInput {
   roundWins: number;
   isDailyBonus: boolean;
   canWatchDoubleAd: boolean;
+  /** 대회가 아직 진행 중 (탈락) — 정산 후 계속 관전 가능 */
+  canSpectate?: boolean;
 }
 
 export class MatchResultModal {
@@ -16,7 +18,8 @@ export class MatchResultModal {
 
   constructor(
     parent: HTMLElement,
-    private readonly onClaim: (doubled: boolean) => Promise<{ soulLevelAfter: number; masteryLevelAfter: number }>
+    /** stay: 정산 후 로비로 가지 않고 계속 관전 */
+    private readonly onClaim: (doubled: boolean, stay: boolean) => Promise<{ soulLevelAfter: number; masteryLevelAfter: number }>
   ) {
     this.root = document.createElement('div');
     this.root.id = 'result-modal';
@@ -53,14 +56,15 @@ export class MatchResultModal {
             <button id="btn-claim-2x" class="lb-cta mythic">📺 정산 보상 2배 받기 (+${baseExp * 2} EXP / +${baseStones * 2}💎)</button>
           ` : ''}
           <button id="btn-claim-1x" class="lb-secondary">일반 수령 후 로비로</button>
+          ${summary.canSpectate ? '<button id="btn-claim-watch" class="lb-secondary">👀 수령하고 남은 경기 관전</button>' : ''}
         </div>
       </div>
     `;
 
-    const handle = async (doubled: boolean) => {
+    const handle = async (doubled: boolean, stay = false) => {
       const box = this.root.querySelector<HTMLElement>('#res-actions')!;
       box.innerHTML = '<div class="result-saving">정산 저장 중...</div>';
-      const { soulLevelAfter } = await this.onClaim(doubled);
+      const { soulLevelAfter } = await this.onClaim(doubled, stay);
       this.close();
       if (soulLevelAfter >= PROGRESSION_RULES.MAX_SOUL_LEVEL) {
         window.alert('✨ 영혼 레벨 Lv.10 달성! [환생 제단]에서 환생 및 상위 직업 전직이 가능합니다.');
@@ -70,6 +74,8 @@ export class MatchResultModal {
     const btn2x = this.root.querySelector<HTMLButtonElement>('#btn-claim-2x');
     if (btn2x) btn2x.onclick = () => void handle(true);
     this.root.querySelector<HTMLButtonElement>('#btn-claim-1x')!.onclick = () => void handle(false);
+    const btnWatch = this.root.querySelector<HTMLButtonElement>('#btn-claim-watch');
+    if (btnWatch) btnWatch.onclick = () => void handle(false, true);
   }
 
   public close(): void {

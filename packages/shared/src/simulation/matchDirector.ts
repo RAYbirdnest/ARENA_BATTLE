@@ -408,6 +408,11 @@ export class MatchDirector {
       }
       if (p.isBot) this.playBotPrep(p);
     }
+    // 사람이 모두 탈락했으면(관전만 남음) 봇 정비를 오래 기다리지 않는다
+    const hadHumans = s.players.some((p) => !p.isBot);
+    if (hadHumans && !this.alivePlayers().some((p) => !p.isBot && p.connected)) {
+      s.phaseEndsAt = Math.min(s.phaseEndsAt, nowMs + MATCH_RULES.SPECTATOR_PREP_MS);
+    }
   }
 
   private recommend(p: TournamentPlayer, offer: DraftOffer): DraftOffer {

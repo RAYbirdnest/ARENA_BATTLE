@@ -4,9 +4,11 @@ import Phaser from 'phaser';
 import { ARCANE_ARTS } from '@augmentia/shared/data/arcaneArts';
 import { COMBAT_RULES, JobId, SIM } from '@augmentia/shared/data/constants';
 import { getJobSkills } from '@augmentia/shared/data/skills';
-import { CompactRingSnapshot, readCompactUnit } from '@augmentia/shared/domain/ringState';
-import { IMatchTransport, MatchEvent } from '@augmentia/shared/protocol/transport';
-import { MatchPublicState } from '@augmentia/shared/simulation/matchDirector';
+import { CompactRingSnapshot, readCompactUnit, ReadStats } from '@augmentia/shared/domain/ringState';
+import { computeUnitStats } from '@augmentia/shared/domain/statCalculator';
+import { IMatchTransport, MatchEvent, RingAssignment } from '@augmentia/shared/protocol/transport';
+import { MatchPublicState, TournamentPlayer } from '@augmentia/shared/simulation/matchDirector';
+import { collectAugments } from '@augmentia/shared/simulation/augmentEngine';
 import { JOBS } from '@augmentia/shared/data/jobs';
 import { LobbyAppController, MatchMountOptions } from './app/LobbyAppController';
 import { ArenaScene } from './engine/ArenaScene';
@@ -20,6 +22,9 @@ import { setTip, tooltips } from './ui/Tooltip';
 import { artTip, dashTip, flareTip, skillTip } from './ui/skillTips';
 import { settings } from './settings';
 import { SettingsPanel } from './ui/SettingsPanel';
+import { StatsData, StatsPanel } from './ui/StatsPanel';
+import { BuildCard } from './ui/BuildCard';
+import { SpectateBar } from './ui/SpectateBar';
 
 const uiMount = document.body;
 const arenaScene = new ArenaScene();
@@ -48,6 +53,10 @@ let activeInput: InputController | null = null;
 let unbindAudio: (() => void) | null = null;
 let lastState: MatchPublicState | null = null;
 let currentJob: JobId = 'vanguard';
+let matchMode: 'TOURNAMENT' | 'PRACTICE' = 'TOURNAMENT';
+/** 이번 라운드 내 링과 그 판이 끝났는지 (관전 막대 표시용) */
+let myRing: RingAssignment | null = null;
+let myRingEnded = false;
 
 const setTxt = (id: string, text: string) => {
   const el = document.getElementById(id);
@@ -114,7 +123,18 @@ function setSkillNames(jobId: JobId, artId: keyof typeof ARCANE_ARTS): void {
 
 function updateCombatHud(snap: CompactRingSnapshot, mySlotId: number): void {
   const me = snap.u[mySlotId];
-  if (!me) return;
+  if (!me) {
+    // 관전 중: 다른 판의 경과 시간
+    if (arenaScene.isSpectating) {
+      const round = lastState ? `R${lastState.round} · ` : '';
+      setTxt('txt-status', snap.r >= 0 ? `👀 ${round}판 끝` : `👀 관전 · ${round}${(snap.t / SIM.TICK_RATE).toFixed(1)}s`);
+    }
+    return;
+  }
+  if (snap.r >= 0 && !myRingEnded) {
+    myRingEnded = true;
+    refreshSpectateBar();
+  }
   const u = readCompactUnit(me);
   const cds: [string, number][] = [
     ['q', u.cooldownSec.Q], ['e', u.cooldownSec.E], ['r', u.cooldownSec.R], ['dash', u.dashCharges > 0 ? 0 : u.cooldownSec.DASH], ['art', u.cooldownSec.ART], ['flare', u.cooldownSec.FLARE],
@@ -140,13 +160,145 @@ function onMatchState(state: MatchPublicState, mySlotId: number): void {
   tooltips.setCombatActive(state.phase === 'COMBAT');
   prepView.render(state, mySlotId, getServerNowMs());
   standings.render(state, mySlotId);
-  if (state.phase === 'PREP') setTxt('txt-status', `R${state.round} 정비`);
+  const out = me?.eliminated === true;
+  if (state.phase === 'PREP') setTxt('txt-status', out ? `👀 R${state.round} 정비 중 · 다음 전투를 기다려요` : `R${state.round} 정비`);
   else if (state.phase === 'ROUND_RESULT') setTxt('txt-status', `R${state.round} 결과`);
+  else if (state.phase === 'ENDED' && out) setTxt('txt-status', `👑 ${winnerName(state)} 우승 · 대회 종료`);
+  document.body.classList.toggle('spectating', out || arenaScene.isSpectating);
+  refreshSpectateBar();
 }
 
-function onMatchEvent(e: MatchEvent): void {
-  if (e.type === 'MATCH_END') setTxt('txt-status', e.placement === 1 ? '👑 우승!' : `최종 ${e.placement}위`);
+function winnerName(state: MatchPublicState): string {
+  return state.players.find((p) => p.placement === 1)?.name ?? '?';
 }
+
+function onMatchEvent(e: MatchEvent, mySlotId: number): void {
+  switch (e.type) {
+    case 'MATCH_END':
+      setTxt('txt-status', e.placement === 1 ? '👑 우승!' : `최종 ${e.placement}위`);
+      break;
+    case 'RING_START': {
+      myRing = e.ring;
+      myRingEnded = false;
+      document.body.classList.remove('spectating');
+      // 이번 상대 빌드를 잠깐 (연습전은 빌드가 없어서 생략)
+      const opp = e.ring.slots[0] === mySlotId ? e.ring.slots[1] : e.ring.slots[0];
+      // 전투 시작 직후의 매치 상태(대진 · 마지막 드래프트 반영)가 바로 뒤에 오므로 한 박자 늦게
+      if (matchMode === 'TOURNAMENT') window.setTimeout(() => buildCard.flash(lastState, opp), 40);
+      refreshSpectateBar();
+      break;
+    }
+    case 'SPECTATE':
+      buildCard.hide();
+      document.body.classList.toggle('spectating', e.ring !== null || isEliminated());
+      refreshSpectateBar();
+      break;
+    case 'PHASE':
+      if (e.phase === 'PREP') {
+        myRing = null;
+        myRingEnded = false;
+        document.body.classList.toggle('spectating', isEliminated());
+        spectateBar.hide();
+      } else if (e.phase === 'ENDED' && isEliminated()) {
+        // 매치 상태(우승자)는 이 이벤트 바로 뒤에 온다
+        window.setTimeout(() => {
+          if (lastState) arenaScene.announce(`👑 ${winnerName(lastState)} 우승!`, '#feca57', '대회가 끝났어요 · 나가기를 누르면 로비로 가요', 5000);
+        }, 50);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+function isEliminated(): boolean {
+  const t = activeTransport;
+  return !!t && lastState?.players.find((p) => p.slotId === t.mySlotId)?.eliminated === true;
+}
+
+// ---------------------------------------------------------------- 관전 막대
+
+const spectateBar = new SpectateBar((ringId) => activeTransport?.spectate?.(ringId));
+
+/** 내 판이 끝났거나 탈락했을 때 (전투 · 결과 단계) 다른 판 목록을 띄운다 */
+function refreshSpectateBar(): void {
+  const t = activeTransport;
+  const phase = lastState?.phase;
+  if (!t?.spectateRings || matchMode !== 'TOURNAMENT' || (phase !== 'COMBAT' && phase !== 'ROUND_RESULT')) {
+    spectateBar.hide();
+    return;
+  }
+  const myActive = myRing !== null && !myRingEnded;
+  if (myActive && !arenaScene.isSpectating) {
+    spectateBar.hide();
+    return;
+  }
+  const mine = myRing ? { ringId: null, slots: myRing.slots, names: myRing.names ?? {}, winnerSlot: -1, ended: myRingEnded } : null;
+  if (mine && myRingEnded) {
+    const pr = lastState?.pairings.find((p) => p.ringId === myRing?.ringId);
+    if (pr?.winnerSlot !== undefined) mine.winnerSlot = pr.winnerSlot;
+  }
+  spectateBar.render(mine, t.spectateRings(), t.spectatingRingId ?? null);
+}
+
+// ---------------------------------------------------------------- 스탯 창 · 빌드 카드
+
+const buildCard = new BuildCard();
+
+/** 정비 때 다음 라운드 예상 스탯 (시뮬레이터가 라운드 시작 때 계산하는 것과 같은 식) */
+function buildStats(p: TournamentPlayer, round: number): ReadStats {
+  const totals = collectAugments({ engravings: p.engravings, armory: p.armory, mythicRelic: p.mythicRelic, scrolls: p.scrolls });
+  const st = computeUnitStats(JOBS[p.jobId].baseStats, round, totals.mods);
+  const pct = (v: number) => Math.round(v * 100);
+  return {
+    maxHp: st.maxHp, ad: st.ad, ap: st.ap, armor: st.armor, mr: st.mr,
+    atkSpd: st.atkSpd, haste: st.haste, critPct: pct(st.critChance), critMultPct: pct(st.critMultiplier),
+    penPct: pct(st.penPct), vampPct: pct(st.omnivamp), moveSpd: st.moveSpd, tenacityPct: pct(st.tenacity), range: st.attackRange,
+    baseAtkSpd: st.atkSpd, baseVampPct: pct(st.omnivamp), baseMoveSpd: st.moveSpd, dealt: 0, taken: 0,
+  };
+}
+
+function statsData(): StatsData | null {
+  const view = arenaScene.statsView();
+  if (view) {
+    const spectating = arenaScene.isSpectating;
+    return {
+      title: spectating ? '👀 관전 스탯' : '📊 전투 스탯',
+      showDamage: true,
+      columns: view.map((c) => ({
+        name: c.name,
+        sub: JOBS[c.jobId].name,
+        note: !c.stats ? '아직 못 봤어요' : c.live ? '실시간' : `${Math.round(c.ageSec)}초 전 확인`,
+        stats: c.stats,
+        mine: c.mine,
+        stale: !!c.stats && !c.live,
+      })),
+      footer: spectating ? undefined : '상대는 보일 때만 갱신',
+    };
+  }
+  const t = activeTransport;
+  const me = t && lastState?.players.find((p) => p.slotId === t.mySlotId);
+  if (!me || me.eliminated || !lastState || matchMode !== 'TOURNAMENT') return null;
+  return {
+    title: `📊 R${lastState.round} 예상 스탯`,
+    showDamage: false,
+    columns: [{ name: me.name, sub: JOBS[me.jobId].name, note: '각인 · 무구 반영', stats: buildStats(me, lastState.round), mine: true, stale: false }],
+  };
+}
+
+const statsPanel = new StatsPanel(statsData);
+document.getElementById('btn-stats')?.addEventListener('click', () => statsPanel.toggle());
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || !document.body.classList.contains('in-match')) return;
+  e.preventDefault();
+  if (!e.repeat) statsPanel.toggle();
+});
+// 순위판 · 관전 막대의 이름 → 빌드 카드
+document.addEventListener('click', (e) => {
+  const el = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-build-slot]') : null;
+  if (!el || !document.body.classList.contains('in-match')) return;
+  buildCard.popup(lastState, Number(el.dataset.buildSlot));
+});
 
 function mountMatch(transport: IMatchTransport, opts: MatchMountOptions): void {
   unmountMatch();
@@ -157,6 +309,9 @@ function mountMatch(transport: IMatchTransport, opts: MatchMountOptions): void {
     return job ? JOBS[job].autoAttack.kind === 'MELEE_ARC' : false;
   });
   const myJob = opts.jobOf(transport.mySlotId) ?? 'vanguard';
+  matchMode = opts.mode;
+  myRing = null;
+  myRingEnded = false;
   setSkillNames(myJob, app.currentArt());
   // 자동 사격 버튼은 원거리 직업만
   document.body.classList.toggle('job-melee', JOBS[myJob].autoAttack.kind === 'MELEE_ARC');
@@ -175,6 +330,9 @@ function mountMatch(transport: IMatchTransport, opts: MatchMountOptions): void {
       onHudUpdate: updateCombatHud,
       onMatchStateUpdate: onMatchState,
       onEvent: onMatchEvent,
+      onUnitTap: () => {
+        if (!statsPanel.isOpen) statsPanel.open();
+      },
     },
   });
 }
@@ -190,6 +348,12 @@ function unmountMatch(): void {
   prepView.hide();
   tooltips.setCombatActive(false);
   standings.hide();
+  statsPanel.close();
+  buildCard.hide();
+  spectateBar.hide();
+  myRing = null;
+  myRingEnded = false;
+  document.body.classList.remove('spectating');
 }
 
 // 옵션 (소리 · 툴팁은 바뀌는 즉시 반영, 카메라 · 입력은 매 프레임 읽음)
@@ -220,6 +384,7 @@ document.addEventListener('click', (e) => {
   if (e.target instanceof Element && e.target.closest('[data-open-settings]')) settingsPanel.open();
 });
 document.getElementById('btn-leave')?.addEventListener('click', () => {
+  // 정산을 받고 관전 중(SPECTATOR)이면 확인 없이 나간다
   const tournament = document.body.dataset.matchMode === 'TOURNAMENT';
   if (tournament && !window.confirm('매치를 포기하고 로비로 나갈까요? (보상 없음)')) return;
   app.backToLobby();

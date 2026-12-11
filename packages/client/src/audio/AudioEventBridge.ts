@@ -21,6 +21,13 @@ export function bindAudioToTransport(transport: IMatchTransport, isMelee: MeleeL
         break;
       case 'RING': {
         const ev = e.event;
+        if (e.spectate) {
+          // 관전 중인 판: 내 승패 · 피격 소리 대신 작게 몇 가지만
+          if (ev.type === 'CAST') audioManager.playSfx('cast', 120);
+          else if (ev.type === 'HIT') audioManager.playSfx(ev.isCrit ? 'hit_crit' : 'hit', 140);
+          else if (ev.type === 'DEATH') audioManager.playSfx('death');
+          break;
+        }
         switch (ev.type) {
           case 'AUTO_FIRE':
             if (ev.slot === me) audioManager.playSfx(isMelee(ev.slot) ? 'auto_melee' : 'auto_ranged', 60);

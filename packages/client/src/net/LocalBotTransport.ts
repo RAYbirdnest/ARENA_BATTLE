@@ -2,13 +2,13 @@
 // LocalBotTransport — 네트워크 없이 브라우저 안에서 매치를 돌리는 IMatchTransport
 //
 // 1) 8인 토너먼트: 나(슬롯 0) + 봇 7명. MatchDirector가 정비 · 전투 · 탈락을 진행하고,
-//    내 링은 RingSimulator를 실시간 20Hz로, 나머지 봇끼리 링은 즉시 끝까지 계산한다.
+//    모든 링(내 링 + 봇끼리 링)을 실시간 20Hz로 함께 돌린다 — 내 판이 끝나거나 탈락하면 다른 판을 관전.
 // 2) 1v1 연습전: 링 하나만, 끝나면 3초 뒤 새 상대로 다시 시작 (보상 없음).
 //
 // Firebase · Colyseus 통신이 붙어도 UI와 Phaser 씬은 IMatchTransport만 보므로 그대로 쓴다.
 // =============================================================================
 
-import { COMBAT_RULES, JobId, MATCH_RULES, SIM } from '@augmentia/shared/data/constants';
+import { JobId, MATCH_RULES, SIM } from '@augmentia/shared/data/constants';
 import { ArcaneArtId, DEFAULT_ART_IDS } from '@augmentia/shared/data/arcaneArts';
 import { ArenaId } from '@augmentia/shared/data/arenas';
 import { JOB_IDS } from '@augmentia/shared/data/jobs';
@@ -21,6 +21,7 @@ import {
   IMatchTransport,
   MatchEvent,
   RingAssignment,
+  SpectateRingInfo,
   Unsubscribe,
 } from '@augmentia/shared/protocol/transport';
 import { BotBrain, BotDifficulty } from '@augmentia/shared/simulation/botController';
@@ -69,6 +70,20 @@ interface LiveRing {
   reported: boolean;
 }
 
+/** 내가 없는 링 (봇끼리 · 관전용) */
+interface WatchRing {
+  sim: RingSimulator;
+  pairing: Pairing;
+  bots: BotBrain[];
+  names: Record<number, string>;
+  reported: boolean;
+}
+
+/** 내 판이 끝나고 다른 판 관전으로 넘어가기까지 (승패 연출을 볼 시간) */
+const AUTO_SPECTATE_AFTER_MY_RING_MS = 3000;
+/** 관전하던 판이 끝나고 다음 판으로 넘어가기까지 */
+const AUTO_SPECTATE_NEXT_MS = 2500;
+
 export class LocalBotTransport implements IMatchTransport {
   mySlotId = -1;
 
@@ -80,6 +95,12 @@ export class LocalBotTransport implements IMatchTransport {
   private mode: 'IDLE' | 'TOURNAMENT' | 'DUEL' = 'IDLE';
   private director: MatchDirector | null = null;
   private ring: LiveRing | null = null;
+  private others: WatchRing[] = [];
+  private spectateId: string | null = null;
+  /** 이 시각이 되면 (보고 있는 판이 끝났을 때) 진행 중인 다른 판으로 관전을 옮긴다 */
+  private autoSpectateAt = 0;
+  /** 내 순위(MATCH_END)를 보냈나 — 탈락 뒤에도 대회가 끝날 때까지 루프는 돈다 */
+  private myResultSent = false;
   private latestInput: RingInput = createIdleInput();
   private loopId: number | null = null;
   private lastLoopAt = 0;
@@ -104,6 +125,7 @@ export class LocalBotTransport implements IMatchTransport {
     this.mySlotId = 0;
     this.mode = 'TOURNAMENT';
     this.matchEnded = false;
+    this.myResultSent = false;
     this.director = MatchDirector.create({
       matchId: `local-${seed}`,
       seed,
@@ -201,6 +223,55 @@ export class LocalBotTransport implements IMatchTransport {
     return this.connEm.on(cb);
   }
 
+  get spectatingRingId(): string | null {
+    return this.spectateId;
+  }
+
+  spectateRings(): SpectateRingInfo[] {
+    return this.others.map((w) => ({
+      ringId: w.sim.state.ringId,
+      slots: w.sim.state.slots,
+      names: w.names,
+      winnerSlot: w.sim.ended ? w.sim.state.winnerSlot : -1,
+    }));
+  }
+
+  spectate(ringId: string | null): void {
+    if (this.mode !== 'TOURNAMENT') return;
+    if (this.ring && !this.ring.sim.ended) return; // 내 판이 진행 중이면 관전 불가
+    this.autoSpectateAt = 0;
+    this.setView(ringId);
+  }
+
+  /** 관전 대상 바꾸기: 씬에 알리고 그 링 스냅샷(스탯 포함)을 바로 보낸다 */
+  private setView(ringId: string | null): void {
+    const w = ringId ? this.others.find((o) => o.sim.state.ringId === ringId) : undefined;
+    const next = w ? w.sim.state.ringId : null;
+    if (next === this.spectateId) return;
+    if (next === null && !this.ring) return; // 돌아갈 내 링이 없음
+    this.spectateId = next;
+    this.eventEm.emit({ type: 'SPECTATE', ring: w ? this.assignmentOf(w) : null });
+    const sim = w?.sim ?? this.ring?.sim;
+    if (sim) this.snapEm.emit(sim.snapshot(true));
+  }
+
+  private assignmentOf(w: WatchRing): RingAssignment {
+    const st = w.sim.state;
+    return { ringId: st.ringId, round: st.round, arenaId: st.arenaId, slots: st.slots, vsAi: true, names: w.names };
+  }
+
+  /** 보고 있는 판이 끝났으면 진행 중인 다른 판으로 */
+  private updateAutoSpectate(): void {
+    if (!this.autoSpectateAt || Date.now() < this.autoSpectateAt) return;
+    this.autoSpectateAt = 0;
+    const phase = this.director?.state.phase;
+    if (phase !== 'COMBAT' && phase !== 'ROUND_RESULT') return;
+    const viewing = this.spectateId ? this.others.find((o) => o.sim.state.ringId === this.spectateId)?.sim : this.ring?.sim;
+    if (viewing && !viewing.ended) return;
+    const live = this.others.find((o) => !o.sim.ended && o.sim.state.ringId !== this.spectateId);
+    if (live) this.setView(live.sim.state.ringId);
+  }
+
   /** 현재 매치 상태 (UI가 처음 붙을 때) */
   get currentState(): MatchPublicState | null {
     return this.director ? structuredClone(this.director.state) : null;
@@ -219,6 +290,9 @@ export class LocalBotTransport implements IMatchTransport {
     if (this.loopId !== null) window.clearInterval(this.loopId);
     this.loopId = null;
     this.ring = null;
+    this.others = [];
+    this.spectateId = null;
+    this.autoSpectateAt = 0;
     this.director = null;
   }
 
@@ -235,9 +309,15 @@ export class LocalBotTransport implements IMatchTransport {
       this.tickDebtMs -= TICK_MS;
       steps++;
       this.stepRing();
+      this.stepOthers();
     }
     if (steps >= 5) this.tickDebtMs = 0;
-    if (steps > 0 && this.ring) this.snapEm.emit(this.ring.sim.snapshot());
+    if (steps > 0) {
+      const w = this.spectateId ? this.others.find((o) => o.sim.state.ringId === this.spectateId) : undefined;
+      const sim = w?.sim ?? this.ring?.sim;
+      if (sim) this.snapEm.emit(sim.snapshot());
+    }
+    if (this.mode === 'TOURNAMENT') this.updateAutoSpectate();
 
     if (this.mode === 'DUEL' && this.ring?.sim.ended && this.duelRestartAt > 0 && Date.now() >= this.duelRestartAt) {
       this.duelRestartAt = 0;
@@ -255,6 +335,25 @@ export class LocalBotTransport implements IMatchTransport {
     if (r.sim.ended) this.onMyRingEnded(r);
   }
 
+  /** 봇끼리 링: 실시간으로 한 틱씩 (관전 중인 판이면 이벤트도 보냄) */
+  private stepOthers(): void {
+    for (const w of this.others) {
+      if (w.sim.ended) continue;
+      for (const b of w.bots) w.sim.setInput(b.slotId, b.next(w.sim.state));
+      const events = w.sim.step();
+      const watched = w.sim.state.ringId === this.spectateId;
+      if (watched) for (const event of events) this.eventEm.emit({ type: 'RING', event, spectate: true });
+      if (w.sim.ended && !w.reported) {
+        w.reported = true;
+        const gold: Record<number, number> = {};
+        for (const slot of w.sim.state.slots) gold[slot] = w.sim.state.units[slot]?.counters.goldEarned ?? 0;
+        this.director?.reportRingResult(w.pairing.ringId, w.sim.state.winnerSlot, gold);
+        this.emitState(true);
+        if (watched) this.autoSpectateAt = Date.now() + AUTO_SPECTATE_NEXT_MS;
+      }
+    }
+  }
+
   private onMyRingEnded(r: LiveRing): void {
     if (r.reported) return;
     r.reported = true;
@@ -262,6 +361,7 @@ export class LocalBotTransport implements IMatchTransport {
       this.duelRestartAt = Date.now() + 3000;
       return;
     }
+    this.autoSpectateAt = Date.now() + AUTO_SPECTATE_AFTER_MY_RING_MS;
     if (this.director && r.pairing) {
       const gold: Record<number, number> = {};
       for (const slot of r.sim.state.slots) gold[slot] = r.sim.state.units[slot]?.counters.goldEarned ?? 0;
@@ -278,7 +378,15 @@ export class LocalBotTransport implements IMatchTransport {
 
     if (upd.startedRings.length > 0) this.startRings(upd.startedRings);
     if (upd.phaseChanged) {
-      if (d.state.phase === 'PREP') this.ring = null;
+      if (d.state.phase === 'PREP') {
+        this.ring = null;
+        this.others = [];
+        this.autoSpectateAt = 0;
+        if (this.spectateId !== null) {
+          this.spectateId = null;
+          this.eventEm.emit({ type: 'SPECTATE', ring: null });
+        }
+      }
       this.eventEm.emit({ type: 'PHASE', phase: d.state.phase, round: d.state.round });
     }
     for (const slot of upd.eliminated) {
@@ -289,12 +397,17 @@ export class LocalBotTransport implements IMatchTransport {
       this.emitState(upd.phaseChanged);
     }
 
-    // 내가 탈락했거나 매치가 끝나면 결과 확정 (남은 봇 경기는 볼 필요 없음)
+    // 내가 탈락했거나 매치가 끝나면 내 순위 확정. 탈락이면 대회가 끝날 때까지 계속 돌려 관전할 수 있게 한다
     const me = d.player(this.mySlotId);
-    if (me && (me.eliminated || d.state.phase === 'ENDED')) {
+    const over = d.state.phase === 'ENDED';
+    if (me && !this.myResultSent && (me.eliminated || over)) {
+      this.myResultSent = true;
+      this.emitState(true);
+      this.eventEm.emit({ type: 'MATCH_END', placement: me.placement || 1, roundWins: me.roundWins, canSpectate: !over });
+    }
+    if (over) {
       this.matchEnded = true;
       this.emitState(true);
-      this.eventEm.emit({ type: 'MATCH_END', placement: me.placement || 1, roundWins: me.roundWins });
       // 링 화면은 결과 창이 뜰 때까지 남겨 둔다
       if (this.loopId !== null) window.clearInterval(this.loopId);
       this.loopId = null;
@@ -319,14 +432,17 @@ export class LocalBotTransport implements IMatchTransport {
         }
         this.emitRingStart(names);
       } else {
-        // 봇끼리: 바로 끝까지 계산해서 결과만 보고
+        // 봇끼리: 실시간으로 함께 돌린다 (관전용)
         const bots = parts.map((p) => new BotBrain(p.slotId, seed + p.slotId, this.botDifficulty));
-        sim.runToEnd((s) => { for (const b of bots) s.setInput(b.slotId, b.next(s.state)); }, SIM.TICK_RATE * (COMBAT_RULES.ROUND_TIMEOUT_SEC + 2));
-        const gold: Record<number, number> = {};
-        for (const p of parts) gold[p.slotId] = sim.state.units[p.slotId]?.counters.goldEarned ?? 0;
-        d.reportRingResult(pr.ringId, sim.state.winnerSlot, gold);
+        const names: Record<number, string> = {};
+        for (const p of parts) {
+          names[p.slotId] = p.slotId === MATCH_RULES.ECHO_SLOT ? pr.echoName ?? '영혼 잔상' : d.player(p.slotId)?.name ?? `슬롯${p.slotId}`;
+        }
+        this.others.push({ sim, pairing: pr, bots, names, reported: false });
       }
     }
+    // 이미 탈락해서 내 링이 없으면 바로 관전
+    if (!this.ring && this.others.length > 0) this.autoSpectateAt = Date.now() + 300;
   }
 
   private emitRingStart(names: Record<number, string>): void {

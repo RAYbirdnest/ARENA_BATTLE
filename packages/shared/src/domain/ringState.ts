@@ -371,12 +371,88 @@ export interface CompactRingSnapshot {
   p: number[][];
   /** 스킬 범위 효과 [id, ownerSlot, visualCode, x, y, radius, delay×10, remaining×10] */
   a: number[][];
-  /** 환생 엔티티 [typeCode, id, ownerSlot, x, y, radiusOrHp, extra] */
+  /** 환생 엔티티 [typeCode, id, ownerSlot, x, y, radiusOrHp, extra, (해골: 최대 HP)] */
   z: number[][];
   /** 마나의 샘 [id, x, y, hitsLeft] */
   c: number[][];
   /** 조명탄 [id, ownerSlot, x, y, radius, remaining×10] (없으면 생략) */
   f?: number[][];
+  /**
+   * 스탯 (슬롯 → CS 배열). 1초에 한 번 · 라운드가 끝났을 때만 실린다 (없으면 생략).
+   * TODO(온라인): 방장이 상대에게 보낼 때 시야 밖이면 상대 스탯은 빼서 보낸다
+   */
+  s?: Record<number, number[]>;
+}
+
+/** 스탯 배열 칸 (×100은 소수 둘째 자리까지 정수로) */
+export const CS = {
+  MAX_HP: 0,
+  AD: 1,
+  AP: 2,
+  ARMOR: 3,
+  MR: 4,
+  /** 지금 공속 ×100 (버프 · 디버프 포함) */
+  ATK_SPD: 5,
+  HASTE: 6,
+  /** 치명타 확률 ×100 (%) */
+  CRIT: 7,
+  /** 치명타 피해 배율 ×100 (%) */
+  CRIT_MULT: 8,
+  /** 관통 ×100 (%) */
+  PEN: 9,
+  /** 지금 흡혈 ×100 (%) */
+  VAMP: 10,
+  /** 지금 이속 (둔화 · 가속 포함, 평타 뒤 감속은 제외) */
+  MOVE: 11,
+  /** 강인함 ×100 (%) */
+  TENACITY: 12,
+  RANGE: 13,
+  /** 라운드 시작 때 값 (버프 색 비교용) */
+  BASE_ATK_SPD: 14,
+  BASE_VAMP: 15,
+  BASE_MOVE: 16,
+  /** 이번 판에 준 · 받은 피해 */
+  DEALT: 17,
+  TAKEN: 18,
+} as const;
+
+/** 지금 값 (버프 반영) — 시뮬레이터가 채운다 */
+export interface LiveStats {
+  maxHp: number;
+  atkSpd: number;
+  omnivamp: number;
+  moveSpd: number;
+}
+
+export function encodeUnitStats(u: RingUnitState, live: LiveStats): number[] {
+  const st = u.stats;
+  const h = (v: number) => Math.round(v * 100);
+  return [
+    Math.round(live.maxHp), st.ad, st.ap, st.armor, st.mr,
+    h(live.atkSpd), st.haste, h(st.critChance), h(st.critMultiplier), h(st.penPct), h(live.omnivamp),
+    Math.round(live.moveSpd), h(st.tenacity), Math.round(st.attackRange),
+    h(st.atkSpd), h(st.omnivamp), Math.round(st.moveSpd),
+    Math.round(u.damageDealt), Math.round(u.damageTaken),
+  ];
+}
+
+export interface ReadStats {
+  maxHp: number; ad: number; ap: number; armor: number; mr: number;
+  atkSpd: number; haste: number; critPct: number; critMultPct: number; penPct: number; vampPct: number;
+  moveSpd: number; tenacityPct: number; range: number;
+  baseAtkSpd: number; baseVampPct: number; baseMoveSpd: number;
+  dealt: number; taken: number;
+}
+
+export function readCompactStats(cs: readonly number[]): ReadStats {
+  const at = (i: number) => cs[i] ?? 0;
+  return {
+    maxHp: at(CS.MAX_HP), ad: at(CS.AD), ap: at(CS.AP), armor: at(CS.ARMOR), mr: at(CS.MR),
+    atkSpd: at(CS.ATK_SPD) / 100, haste: at(CS.HASTE), critPct: at(CS.CRIT), critMultPct: at(CS.CRIT_MULT),
+    penPct: at(CS.PEN), vampPct: at(CS.VAMP), moveSpd: at(CS.MOVE), tenacityPct: at(CS.TENACITY), range: at(CS.RANGE),
+    baseAtkSpd: at(CS.BASE_ATK_SPD) / 100, baseVampPct: at(CS.BASE_VAMP), baseMoveSpd: at(CS.BASE_MOVE),
+    dealt: at(CS.DEALT), taken: at(CS.TAKEN),
+  };
 }
 
 const ten = (v: number) => Math.max(0, Math.round(v * 10));

@@ -43,13 +43,26 @@ export interface RingAssignment {
   names?: Readonly<Record<number, string>>;
 }
 
+/** 관전할 수 있는 링 (내 링 제외) */
+export interface SpectateRingInfo {
+  ringId: string;
+  slots: readonly [number, number];
+  names: Readonly<Record<number, string>>;
+  /** 끝났으면 승자 슬롯, 진행 중이면 -1 */
+  winnerSlot: number;
+}
+
 /** 오디오 · 연출용 이벤트 */
 export type MatchEvent =
-  | { type: 'RING'; event: RingEvent }
+  /** spectate: 관전 중인 다른 링의 이벤트 (내 효과음 · 승패 연출 대상이 아님) */
+  | { type: 'RING'; event: RingEvent; spectate?: boolean }
   | { type: 'RING_START'; ring: RingAssignment }
+  /** 관전 대상이 바뀜 (ring이 null이면 내 링으로 돌아옴). 이후 onRingSnapshot은 이 링의 스냅샷 */
+  | { type: 'SPECTATE'; ring: RingAssignment | null }
   | { type: 'PHASE'; phase: MatchPhase; round: number }
   | { type: 'ELIMINATED'; slotId: number; placement: number }
-  | { type: 'MATCH_END'; placement: number; roundWins: number };
+  /** canSpectate: 대회가 아직 진행 중이라 탈락 후에도 관전할 수 있음 */
+  | { type: 'MATCH_END'; placement: number; roundWins: number; canSpectate?: boolean };
 
 export type Unsubscribe = () => void;
 
@@ -71,6 +84,13 @@ export interface IMatchTransport {
   onRingSnapshot(cb: (snap: CompactRingSnapshot) => void): Unsubscribe;
   onEvent(cb: (event: MatchEvent) => void): Unsubscribe;
   onConnectionState(cb: (state: ConnectionState) => void): Unsubscribe;
+
+  /** 관전: 이번 라운드에 진행 중이거나 끝난 다른 링 (관전을 지원하지 않으면 없음) */
+  spectateRings?(): SpectateRingInfo[];
+  /** 관전 대상 바꾸기 (null이면 내 링). 내 링이 진행 중일 때는 무시 */
+  spectate?(ringId: string | null): void;
+  /** 지금 관전 중인 링 (내 링을 보고 있으면 null) */
+  readonly spectatingRingId?: string | null;
 }
 
 /** 구현체에서 콜백 목록을 관리할 때 쓰는 작은 도우미 */

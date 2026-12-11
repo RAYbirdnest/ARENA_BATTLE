@@ -141,7 +141,8 @@ export function encodeEntities(store: RingEntityStore): number[][] {
       case 'AXE_PICKUP':
         return [...head, Math.round(e.pickupRadiusPx), r1(e.remainingSec)];
       case 'SKELETON':
-        return [...head, Math.max(0, Math.round(e.hp)), e.kamikaze ? 1 : 0];
+        // 8번째 칸: 최대 HP (체력바용)
+        return [...head, Math.max(0, Math.round(e.hp)), e.kamikaze ? 1 : 0, Math.round(e.maxHp)];
       case 'DEATH_KNIGHT':
         return [...head, Math.max(0, Math.round(e.hp)), Math.round(e.maxHp)];
       case 'SHADOW_CLONE':
@@ -160,6 +161,8 @@ export interface DecodedEntity {
   y: number;
   radiusOrHp: number;
   extra: number;
+  /** 해골 병사: 최대 HP (그 밖에는 0) */
+  extra2: number;
 }
 
 const CODE_TO_TYPE: Record<number, RingEntityType> = Object.fromEntries(
@@ -180,6 +183,7 @@ export function decodeEntities(z: readonly (readonly number[])[] | undefined): D
       y: row[4] ?? 0,
       radiusOrHp: row[5] ?? 0,
       extra: row[6] ?? 0,
+      extra2: row[7] ?? 0,
     });
   }
   return out;

@@ -11,7 +11,7 @@ import Phaser from 'phaser';
 import { JobId, MATCH_RULES, SIM } from '@augmentia/shared/data/constants';
 import { ARENAS, ArenaDef, ArenaId } from '@augmentia/shared/data/arenas';
 import { JOBS } from '@augmentia/shared/data/jobs';
-import { ACTION_CODE, CompactRingSnapshot, JOB_CODE, readCompactUnit } from '@augmentia/shared/domain/ringState';
+import { ACTION_CODE, CompactRingSnapshot, JOB_CODE, readCompactStats, readCompactUnit, ReadStats } from '@augmentia/shared/domain/ringState';
 import { decodeEntities } from '@augmentia/shared/domain/ringEntities';
 import { STATUS_FLAG } from '@augmentia/shared/domain/statusEffects';
 import { IMatchTransport, MatchEvent, RingAssignment, Unsubscribe } from '@augmentia/shared/protocol/transport';
@@ -25,6 +25,23 @@ export interface ArenaHooks {
   onHudUpdate?: (snap: CompactRingSnapshot, mySlotId: number) => void;
   onMatchStateUpdate?: (state: MatchPublicState, mySlotId: number) => void;
   onEvent?: (event: MatchEvent, mySlotId: number) => void;
+  /** 선수를 탭(모바일) · 클릭(관전 중)했을 때 — 스탯 창 열기 */
+  onUnitTap?: (slot: number) => void;
+}
+
+/** 스탯 창 한 칸 (지금 보는 링의 선수 한 명) */
+export interface UnitStatsView {
+  slot: number;
+  name: string;
+  jobId: JobId;
+  /** 한 번도 못 봤으면 null */
+  stats: ReadStats | null;
+  /** 지금 보이는가 (아니면 마지막으로 본 값) */
+  live: boolean;
+  /** 마지막으로 본 뒤 지난 시간(초) */
+  ageSec: number;
+  /** 내 캐릭터 (관전 중엔 1번 선수) */
+  mine: boolean;
 }
 
 export interface AttachOptions {
@@ -105,6 +122,16 @@ export class ArenaScene extends Phaser.Scene {
   /** 이번 라운드에 '자기장 시작 · 안개 걷힘' 알림을 띄웠나 */
   private fogLiftAnnounced = false;
 
+  // 관전
+  /** 다른 링을 보는 중 (안개 없음 · 입력 없음 · 두 선수 모두 표시) */
+  private spectating = false;
+  /** 이번 라운드 내 링 (관전에서 돌아올 때) */
+  private myRing: RingAssignment | null = null;
+  /** 승패 배너를 띄운 링 (관전하다 돌아와도 다시 띄우지 않게) */
+  private winnerShown = new Set<string>();
+  /** 스탯: 슬롯 → 마지막으로 본 값 (상대는 보일 때만 갱신) */
+  private statsSeen = new Map<number, { cs: number[]; tick: number }>();
+
   constructor() {
     super('arena');
     this.bannerEl = document.createElement('div');
@@ -122,6 +149,10 @@ export class ArenaScene extends Phaser.Scene {
     this.ring = null;
     this.fx.clear();
     this.lastWinnerShown = -2;
+    this.spectating = false;
+    this.myRing = null;
+    this.winnerShown.clear();
+    this.statsSeen.clear();
     const t = opts.transport;
     this.subs.push(
       t.onRingSnapshot((snap) => this.onSnapshot(snap)),
@@ -155,6 +186,41 @@ export class ArenaScene extends Phaser.Scene {
     return this.opts?.transport.mySlotId ?? -1;
   }
 
+  /** 화면 기준 슬롯 (색 · 체력바): 평소엔 나, 관전 중엔 그 링의 1번 선수 */
+  private get viewSlot(): number {
+    return this.spectating ? this.ring?.slots[0] ?? -1 : this.mySlot;
+  }
+
+  get isSpectating(): boolean {
+    return this.spectating;
+  }
+
+  /** 스탯 창용: 지금 보는 링의 두 선수 (내 링이면 나 먼저). 전투 화면이 아니면 null */
+  statsView(): UnitStatsView[] | null {
+    const ring = this.ring;
+    const snap = this.curr;
+    if (!ring || !snap) return null;
+    const order = !this.spectating && ring.slots[1] === this.mySlot ? [ring.slots[1], ring.slots[0]] : [...ring.slots];
+    return order.map((slot) => {
+      const seen = this.statsSeen.get(slot);
+      const u = readCompactUnit(snap.u[slot]);
+      return {
+        slot,
+        name: ring.names?.[slot] ?? (slot === MATCH_RULES.ECHO_SLOT ? '영혼 잔상' : `플레이어 ${slot}`),
+        jobId: JOB_BY_CODE[u.jobCode] ?? 'vanguard',
+        stats: seen ? readCompactStats(seen.cs) : null,
+        live: this.isVisible(slot),
+        ageSec: seen ? Math.max(0, (snap.t - seen.tick) / SIM.TICK_RATE) : 0,
+        mine: slot === this.viewSlot,
+      };
+    });
+  }
+
+  /** 화면 가운데 알림 (대회 종료 등) */
+  announce(title: string, color: string, sub: string, ms: number): void {
+    if (this.ready) this.showBanner(title, color, sub, ms);
+  }
+
   private opponentSlot(): number | null {
     const slots = this.ring?.slots;
     if (!slots) return null;
@@ -179,6 +245,11 @@ export class ArenaScene extends Phaser.Scene {
     });
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       this.mouseMode = !p.wasTouch;
+      // 선수 탭 → 스탯 창 (PC 전투 중 왼쪽 클릭은 평타라 관전 중에만)
+      if (p.wasTouch || this.spectating) {
+        const slot = this.unitAt(p.worldX, p.worldY);
+        if (slot !== null) this.opts?.hooks?.onUnitTap?.(slot);
+      }
     });
     this.scale.on('resize', () => this.fitCamera(true));
     this.fitCamera(true);
@@ -195,6 +266,7 @@ export class ArenaScene extends Phaser.Scene {
     const usableH = portrait ? h * 0.7 : h;
     const short = Math.min(w, usableH);
     const fullDiameter = this.arena.radiusPx * 2 + 70;
+    if (this.spectating) return this.spectateView(w, h, portrait, usableH, short, fullDiameter);
     const me = this.curr ? this.unitPos(this.mySlot) : null;
     if (!me) return { x: 0, y: portrait ? (h - usableH) / 2 / (short / fullDiameter) : 0, zoom: short / fullDiameter };
     // 화면 짧은 변에 담을 월드 지름 (필드 전체를 담지 않고 가깝게. 세로 화면은 더 가깝게)
@@ -206,6 +278,27 @@ export class ArenaScene extends Phaser.Scene {
     const len = Math.hypot(focus.x, focus.y);
     const k = len > maxOff ? maxOff / len : 1;
     return { x: focus.x * k, y: focus.y * k + (portrait ? (h - usableH) / 2 / zoom : 0), zoom };
+  }
+
+  /** 관전 카메라: 두 선수의 가운데를 보고, 둘 다 들어오게 배율을 맞춘다 */
+  private spectateView(w: number, h: number, portrait: boolean, usableH: number, short: number, fullDiameter: number): { x: number; y: number; zoom: number } {
+    const pts = (this.ring?.slots ?? []).map((s) => this.unitPos(s)).filter((p): p is { x: number; y: number } => p !== null);
+    const base = (portrait ? 540 : 640) * zoomFactor(settings.get());
+    let cx = 0;
+    let cy = 0;
+    let diameter = fullDiameter;
+    if (pts.length > 0) {
+      cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+      cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+      const span = pts.length === 2 ? Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y) : 0;
+      diameter = Phaser.Math.Clamp(span + 240, base, fullDiameter);
+    }
+    const zoom = short / diameter;
+    const maxOff = Math.max(0, this.arena.radiusPx + 35 - diameter / 2);
+    const len = Math.hypot(cx, cy);
+    const k = len > maxOff ? maxOff / Math.max(1, len) : 1;
+    void w;
+    return { x: cx * k, y: cy * k + (portrait ? (h - usableH) / 2 / zoom : 0), zoom };
   }
 
   /**
@@ -282,13 +375,41 @@ export class ArenaScene extends Phaser.Scene {
     this.currAt = performance.now();
     const me = snap.u[this.mySlot];
     const alive = me ? readCompactUnit(me).hp > 0 : false;
-    this.opts?.inputCtrl.setEnabled(snap.r < 0 && alive && this.ring !== null);
+    this.opts?.inputCtrl.setEnabled(!this.spectating && snap.r < 0 && alive && this.ring !== null);
     this.opts?.hooks?.onHudUpdate?.(snap, this.mySlot);
-    if (snap.r >= 0 && this.lastWinnerShown !== snap.r && this.ready) {
-      this.lastWinnerShown = snap.r;
-      const won = snap.r === this.mySlot;
-      this.showBanner(won ? '승리!' : '패배', won ? '#feca57' : '#ff6b81', won ? '라운드를 가져왔어요' : '생명의 불꽃이 줄어들어요', 2600);
+    // 스탯: 내 것 · 관전 · 라운드 끝은 늘 갱신, 상대는 보일 때만 (안 보이면 마지막으로 본 값)
+    if (snap.s) {
+      for (const [slotStr, cs] of Object.entries(snap.s)) {
+        const slot = Number(slotStr);
+        if (slot === this.mySlot || this.spectating || snap.r >= 0 || this.isVisible(slot)) this.statsSeen.set(slot, { cs, tick: snap.t });
+      }
     }
+    const ringId = this.ring?.ringId ?? '';
+    if (snap.r >= 0 && this.lastWinnerShown !== snap.r && this.ready && !this.winnerShown.has(ringId)) {
+      this.lastWinnerShown = snap.r;
+      this.winnerShown.add(ringId);
+      this.showRingEndBanner(snap);
+    }
+  }
+
+  /** 판 종료: 승패 + 준 · 받은 피해 요약 (관전 중이면 누가 이겼는지) */
+  private showRingEndBanner(snap: CompactRingSnapshot): void {
+    const fmt = (n: number) => Math.round(n).toLocaleString('ko-KR');
+    const dmgLine = (slot: number) => {
+      const cs = snap.s?.[slot];
+      if (!cs) return '';
+      const st = readCompactStats(cs);
+      return `준 피해 ${fmt(st.dealt)} · 받은 피해 ${fmt(st.taken)}`;
+    };
+    if (this.spectating) {
+      const name = this.ring?.names?.[snap.r] ?? '승자';
+      this.showBanner(`${name} 승리`, '#feca57', dmgLine(snap.r), 2400);
+      return;
+    }
+    const won = snap.r === this.mySlot;
+    const line = won ? '라운드를 가져왔어요' : '생명의 불꽃이 줄어들어요';
+    const dmg = dmgLine(this.mySlot);
+    this.showBanner(won ? '승리!' : '패배', won ? '#feca57' : '#ff6b81', dmg ? `${line}\n${dmg}` : line, 3000);
   }
 
   private onMatchEvent(e: MatchEvent): void {
@@ -298,6 +419,9 @@ export class ArenaScene extends Phaser.Scene {
     switch (e.type) {
       case 'RING_START': {
         this.ring = e.ring;
+        this.myRing = e.ring;
+        this.spectating = false;
+        this.statsSeen.clear();
         this.prev = null;
         this.curr = null;
         this.fx.clear();
@@ -313,9 +437,38 @@ export class ArenaScene extends Phaser.Scene {
         this.showBanner(`R${e.ring.round} · ${this.arena.name}`, '#ffffff', `vs ${oppName}`, 2200);
         break;
       }
+      case 'SPECTATE': {
+        this.spectating = e.ring !== null;
+        this.ring = e.ring ?? this.myRing;
+        this.prev = null;
+        this.curr = null;
+        this.fx.clear();
+        this.lastWinnerShown = -2;
+        this.lastSeenEnemy = null;
+        this.statsSeen.clear();
+        this.clearLabels();
+        this.opts?.inputCtrl.setEnabled(false);
+        const ring = this.ring;
+        if (ring) {
+          const nextArena = ARENAS[ring.arenaId as ArenaId] ?? ARENAS.sanctuary_courtyard;
+          if (nextArena.id !== this.arena.id) {
+            this.arena = nextArena;
+            this.drawArena();
+          }
+        }
+        if (e.ring) {
+          const [a, b] = e.ring.slots;
+          this.showBanner('👀 관전', '#ffffff', `${e.ring.names?.[a] ?? '?'} vs ${e.ring.names?.[b] ?? '?'}`, 1600);
+        }
+        break;
+      }
       case 'PHASE':
         if (e.phase === 'PREP') {
           this.ring = null;
+          this.myRing = null;
+          this.spectating = false;
+          this.winnerShown.clear();
+          this.statsSeen.clear();
           this.curr = null;
           this.prev = null;
           this.clearLabels();
@@ -372,9 +525,18 @@ export class ArenaScene extends Phaser.Scene {
     return { x: u.x, y: u.y };
   }
 
-  /** 적이 보이는가: 시야(바라보는 방향 · 석주) · 은신 · 수풀. 라운드가 끝났거나 내가 쓰러지면 다 보인다 */
+  /** 이 월드 좌표에 있는 (보이는) 선수 */
+  private unitAt(x: number, y: number): number | null {
+    for (const slot of this.ring?.slots ?? []) {
+      const p = this.unitPos(slot);
+      if (p && this.isVisible(slot) && Math.hypot(p.x - x, p.y - y) <= SIM.UNIT_RADIUS_PX + 14) return slot;
+    }
+    return null;
+  }
+
+  /** 적이 보이는가: 시야(바라보는 방향 · 석주) · 은신 · 수풀. 라운드가 끝났거나 내가 쓰러지면 다 보인다. 관전은 다 보임 */
   private isVisible(slot: number): boolean {
-    if (slot === this.mySlot) return true;
+    if (slot === this.mySlot || this.spectating) return true;
     const cu = this.curr?.u[slot];
     if (!cu) return false;
     const u = readCompactUnit(cu);
@@ -404,7 +566,7 @@ export class ArenaScene extends Phaser.Scene {
 
   /** 적의 물체(투사체 · 장판 · 소환수)가 보이는가. 내 것은 항상 보인다 */
   private seesPoint(owner: number, x: number, y: number, pad: number): boolean {
-    if (owner === this.mySlot || !this.fogOn) return true;
+    if (owner === this.mySlot || !this.fogOn || this.spectating) return true;
     const v = this.myViewer();
     if (!v) return true;
     return canSeePoint(this.arena, v, x, y, pad, this.myRevealZones());
@@ -412,6 +574,11 @@ export class ArenaScene extends Phaser.Scene {
 
   /** 내 시선: 마우스면 마우스 쪽, 터치면 보이는 적 → 바라보는 방향 (입력이 서버로 보내는 조준과 같은 규칙) */
   private updateLook(): void {
+    if (this.spectating) {
+      this.fogOn = false;
+      this.pointerWorld = null;
+      return;
+    }
     const me = this.unitPos(this.mySlot);
     const cu = this.curr?.u[this.mySlot];
     const alive = cu ? readCompactUnit(cu).hp > 0 : false;
@@ -470,7 +637,7 @@ export class ArenaScene extends Phaser.Scene {
   /** 안개 속으로 사라진 적: 마지막으로 본 곳에 2.5초 동안 흐린 표시 */
   private drawLastSeen(time: number): void {
     const oppSlot = this.opponentSlot();
-    if (oppSlot === null) return;
+    if (oppSlot === null || this.spectating) return;
     const opp = this.unitPos(oppSlot);
     if (opp && this.isVisible(oppSlot)) {
       this.lastSeenEnemy = { x: opp.x, y: opp.y, at: time };
@@ -656,7 +823,12 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private teamColor(owner: number): number {
-    return owner === this.mySlot ? MY_COLOR : ENEMY_COLOR;
+    return owner === this.viewSlot ? MY_COLOR : ENEMY_COLOR;
+  }
+
+  /** 체력바 색: 내 편 초록 · 상대 빨강 (관전 중엔 1번 선수 쪽이 초록) */
+  private hpColor(owner: number): number {
+    return owner === this.viewSlot ? 0x2ed573 : 0xff4757;
   }
 
   private drawAreas(snap: CompactRingSnapshot, time: number): void {
@@ -682,7 +854,7 @@ export class ArenaScene extends Phaser.Scene {
     for (const [, owner = -1, x = 0, y = 0, radius = 0, rem10 = 0] of snap.f ?? []) {
       const fade = Math.min(1, rem10 / 8);
       const pulse = 0.85 + 0.15 * Math.sin(time / 120);
-      if (owner === this.mySlot) {
+      if (owner === this.viewSlot) {
         g.fillStyle(0xffe08a, 0.1 * fade).fillCircle(x, y, radius);
         g.lineStyle(2, 0xffd86b, 0.55 * fade).strokeCircle(x, y, radius);
         g.fillStyle(0xfff3c4, 0.9 * fade * pulse).fillCircle(x, y, 5);
@@ -708,12 +880,14 @@ export class ArenaScene extends Phaser.Scene {
           g.fillStyle(0xf1f2f6, 1).fillCircle(e.x, e.y, 8);
           g.lineStyle(2, c, 1).strokeCircle(e.x, e.y, 9);
           if (e.extra) g.fillStyle(0xff4757, 1).fillCircle(e.x, e.y, 3);
+          // 해골은 여러 마리라 맞아서 닳았을 때만 얇은 체력바
+          if (e.extra2 > 0 && e.radiusOrHp < e.extra2) this.bar(g, e.x, e.y - 16, 20, 3, e.radiusOrHp / e.extra2, this.hpColor(e.ownerSlot));
           break;
         case 'DEATH_KNIGHT':
           g.fillStyle(0x2f3542, 1).fillCircle(e.x, e.y, 16);
           g.lineStyle(3, c, 1).strokeCircle(e.x, e.y, 17);
           g.fillStyle(0x7bed9f, 1).fillCircle(e.x - 5, e.y - 3, 2.5).fillCircle(e.x + 5, e.y - 3, 2.5);
-          if (e.extra > 0) this.bar(g, e.x, e.y - 26, 30, 4, e.radiusOrHp / e.extra, 0x7bed9f);
+          if (e.extra > 0) this.bar(g, e.x, e.y - 26, 32, 4, e.radiusOrHp / e.extra, this.hpColor(e.ownerSlot));
           break;
         case 'SHADOW_CLONE': {
           const pal = JOB_PALETTES.shadowblade;
@@ -766,7 +940,7 @@ export class ArenaScene extends Phaser.Scene {
       const y = jumped ? u.y : Phaser.Math.Linear(pu.y, u.y, alpha);
       const job = JOB_BY_CODE[u.jobCode] ?? 'vanguard';
       const pal = JOB_PALETTES[job];
-      const mine = slot === this.mySlot;
+      const mine = slot === this.viewSlot;
       const label = this.labelOf(slot);
       const visible = this.isVisible(slot);
       const dead = u.hp <= 0;
@@ -837,7 +1011,7 @@ export class ArenaScene extends Phaser.Scene {
       for (let i = 0; i < u.dashCharges; i++) g.fillStyle(0x70a1ff, 1).fillCircle(x - barW / 2 + 3 + i * 7, top + 10, 2.5);
 
       // 내 이름은 숨김 (HP 바 색으로 구분) — 붙어 싸울 때 이름이 겹치지 않게
-      label.name.setVisible(!mine).setPosition(x, top - 3).setAlpha(bodyAlpha);
+      label.name.setVisible(!mine || this.spectating).setPosition(x, top - 3).setAlpha(bodyAlpha);
       const st = STATUS_LABELS.find(([flag]) => (u.flags & flag) !== 0);
       label.status.setVisible(!!st && !dead).setPosition(x, y + R + 6);
       if (st) label.status.setText(st[1]).setColor(st[2]);
@@ -867,7 +1041,7 @@ export class ArenaScene extends Phaser.Scene {
       const nameText = this.ring?.names?.[slot] ?? (slot === MATCH_RULES.ECHO_SLOT ? '영혼 잔상' : `플레이어 ${slot}`);
       const style = { fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#ffffff', stroke: '#000000', strokeThickness: 3 };
       l = {
-        name: this.add.text(0, 0, nameText, { ...style, color: slot === this.mySlot ? '#a5d8ff' : '#ffc9c9' }).setOrigin(0.5, 1).setDepth(50),
+        name: this.add.text(0, 0, nameText, { ...style, color: slot === this.viewSlot ? '#a5d8ff' : '#ffc9c9' }).setOrigin(0.5, 1).setDepth(50),
         status: this.add.text(0, 0, '', { ...style, fontSize: '11px', fontStyle: 'bold' }).setOrigin(0.5, 0).setDepth(50),
       };
       this.labels.set(slot, l);
