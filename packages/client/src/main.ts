@@ -121,8 +121,52 @@ function setSkillNames(jobId: JobId, artId: keyof typeof ARCANE_ARTS): void {
   setArtName(artId);
 }
 
+/** 자기장까지 남은 시간 (줄어들기 시작하면 안개가 걷힘) */
+function updateBarrierText(snap: CompactRingSnapshot | null): void {
+  const el = document.getElementById('txt-barrier');
+  if (!el) return;
+  if (!snap || snap.r >= 0) {
+    el.textContent = '';
+    el.className = '';
+    return;
+  }
+  const left = COMBAT_RULES.BARRIER_SHRINK_START_SEC - snap.t / SIM.TICK_RATE;
+  el.textContent = left > 0 ? `🔥 자기장 ${Math.ceil(left)}초` : '🔥 자기장 축소 중';
+  el.className = left > 0 ? (left <= 5 ? 'warn' : '') : 'on';
+}
+
+/** 내 체력 · 보호막 (스킬 바 위) */
+function updateMyHp(u: ReturnType<typeof readCompactUnit> | null): void {
+  const box = document.getElementById('my-hp');
+  if (!box) return;
+  if (!u || u.maxHp <= 0) {
+    box.classList.remove('show');
+    return;
+  }
+  box.classList.add('show');
+  const total = Math.max(u.maxHp, u.hp + u.shield);
+  const hpPct = (Math.max(0, u.hp) / total) * 100;
+  const fill = box.querySelector<HTMLElement>('.mh-fill');
+  const sh = box.querySelector<HTMLElement>('.mh-shield');
+  const ratio = u.hp / u.maxHp;
+  if (fill) {
+    fill.style.width = `${hpPct}%`;
+    fill.className = `mh-fill ${ratio <= 0.25 ? 'low' : ratio <= 0.5 ? 'mid' : ''}`;
+  }
+  if (sh) {
+    sh.style.left = `${hpPct}%`;
+    sh.style.width = `${(Math.max(0, u.shield) / total) * 100}%`;
+  }
+  const fmt = (n: number) => Math.max(0, Math.round(n)).toLocaleString('ko-KR');
+  const text = `${fmt(u.hp)} / ${fmt(u.maxHp)}${u.shield >= 1 ? ` (+${fmt(u.shield)})` : ''}`;
+  const t = box.querySelector('.mh-text');
+  if (t && t.textContent !== text) t.textContent = text;
+}
+
 function updateCombatHud(snap: CompactRingSnapshot, mySlotId: number): void {
+  updateBarrierText(snap);
   const me = snap.u[mySlotId];
+  updateMyHp(me ? readCompactUnit(me) : null);
   if (!me) {
     // 관전 중: 다른 판의 경과 시간
     if (arenaScene.isSpectating) {
@@ -183,8 +227,10 @@ function onMatchEvent(e: MatchEvent, mySlotId: number): void {
       document.body.classList.remove('spectating');
       // 이번 상대 빌드를 잠깐 (연습전은 빌드가 없어서 생략)
       const opp = e.ring.slots[0] === mySlotId ? e.ring.slots[1] : e.ring.slots[0];
-      // 전투 시작 직후의 매치 상태(대진 · 마지막 드래프트 반영)가 바로 뒤에 오므로 한 박자 늦게
-      if (matchMode === 'TOURNAMENT') window.setTimeout(() => buildCard.flash(lastState, opp), 40);
+      // 전투 시작 직후의 매치 상태(대진 · 마지막 드래프트 반영)가 바로 뒤에 오므로 한 박자 늦게.
+      // 카운트다운 동안만 보여 주고 싸움이 시작되면 사라진다
+      const showMs = Math.max(2500, (e.ring.countdownMs ?? 0) + 300);
+      if (matchMode === 'TOURNAMENT') window.setTimeout(() => buildCard.flash(lastState, opp, showMs), 40);
       refreshSpectateBar();
       break;
     }
@@ -197,6 +243,8 @@ function onMatchEvent(e: MatchEvent, mySlotId: number): void {
       if (e.phase === 'PREP') {
         myRing = null;
         myRingEnded = false;
+        updateBarrierText(null);
+        updateMyHp(null);
         document.body.classList.toggle('spectating', isEliminated());
         spectateBar.hide();
       } else if (e.phase === 'ENDED' && isEliminated()) {
@@ -351,6 +399,8 @@ function unmountMatch(): void {
   statsPanel.close();
   buildCard.hide();
   spectateBar.hide();
+  updateBarrierText(null);
+  updateMyHp(null);
   myRing = null;
   myRingEnded = false;
   document.body.classList.remove('spectating');

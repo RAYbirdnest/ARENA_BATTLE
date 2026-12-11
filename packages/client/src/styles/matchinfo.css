@@ -120,3 +120,44 @@ body:not(.in-match) #spectate-bar { display: none !important; }
 /* 순위판 이름 누르면 빌드 카드 */
 #match-standings .st-row[data-build-slot] { pointer-events: auto; cursor: pointer; }
 #match-standings .st-row[data-build-slot]:hover .st-name { text-decoration: underline; }
+
+/* ---------------------------------------------------------------- 내 체력바 (스킬 바 위 · 모바일은 위쪽) */
+#my-hp {
+  position: fixed;
+  left: 50%;
+  bottom: max(86px, calc(env(safe-area-inset-bottom) + 68px));
+  transform: translateX(-50%);
+  width: 300px;
+  z-index: 10;
+  display: none;
+  pointer-events: none;
+}
+#my-hp.show { display: block; }
+body:not(.in-match) #my-hp, body.spectating #my-hp { display: none !important; }
+.mh-bar {
+  position: relative; height: 14px; background: rgba(10, 11, 16, 0.85);
+  border: 1px solid var(--border-mid); border-radius: 4px; overflow: hidden;
+}
+.mh-fill, .mh-shield { position: absolute; top: 0; bottom: 0; left: 0; display: block; transition: width 0.12s linear; }
+.mh-fill { background: linear-gradient(180deg, #4be38a, #22b35f); }
+.mh-fill.mid { background: linear-gradient(180deg, #ffd166, #e0a800); }
+.mh-fill.low { background: linear-gradient(180deg, #ff6b6b, #d63031); animation: mh-pulse 0.8s ease-in-out infinite; }
+.mh-shield { background: rgba(255, 255, 255, 0.85); }
+@keyframes mh-pulse { 50% { filter: brightness(1.35); } }
+.mh-text {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: bold; color: #fff; text-shadow: 0 0 3px #000, 0 0 2px #000; line-height: 14px; height: 14px;
+}
+body.input-touch #my-hp { bottom: auto; top: max(50px, calc(env(safe-area-inset-top) + 42px)); width: min(260px, 60vw); }
+
+/* 자기장 카운트다운 */
+#txt-barrier { font-size: 12px; color: #ffb37a; }
+#txt-barrier:empty { display: none; }
+#txt-barrier.warn { color: #ff6b6b; font-weight: bold; animation: mh-pulse 0.6s ease-in-out infinite; }
+#txt-barrier.on { color: #ff9f43; font-weight: bold; }
+
+/* 상대 카드(라운드 시작): 화면 위쪽에 (가운데 캐릭터를 가리지 않게) */
+#build-card:not(.popup) { top: max(64px, calc(env(safe-area-inset-top) + 52px)); }
+@media (max-height: 520px) {
+  #build-card:not(.popup) { left: max(10px, env(safe-area-inset-left)); transform: none; width: 260px; top: 52px; animation: none; }
+}

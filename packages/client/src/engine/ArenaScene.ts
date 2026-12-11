@@ -132,6 +132,11 @@ export class ArenaScene extends Phaser.Scene {
   /** 스탯: 슬롯 → 마지막으로 본 값 (상대는 보일 때만 갱신) */
   private statsSeen = new Map<number, { cs: number[]; tick: number }>();
 
+  // 전투 시작 카운트다운 (3-2-1)
+  private countdownEndAt = 0;
+  private countdownShown = 0;
+  private countdownSub = '';
+
   constructor() {
     super('arena');
     this.bannerEl = document.createElement('div');
@@ -214,6 +219,35 @@ export class ArenaScene extends Phaser.Scene {
         mine: slot === this.viewSlot,
       };
     });
+  }
+
+  /** 전투 시작 카운트다운 중인가 (이 동안 입력을 받지 않음) */
+  get inCountdown(): boolean {
+    return this.countdownEndAt > 0 && performance.now() < this.countdownEndAt;
+  }
+
+  private startCountdown(ms: number | undefined, sub: string): boolean {
+    this.countdownShown = 0;
+    this.countdownSub = sub;
+    this.countdownEndAt = ms && ms > 0 ? performance.now() + ms : 0;
+    return this.countdownEndAt > 0;
+  }
+
+  /** 3 → 2 → 1 → 싸움 시작! (배너 재사용) */
+  private updateCountdown(): void {
+    if (!this.countdownEndAt) return;
+    const left = this.countdownEndAt - performance.now();
+    if (left > 0) {
+      const n = Math.ceil(left / 1000);
+      if (n !== this.countdownShown) {
+        this.countdownShown = n;
+        this.showBanner(String(n), '#ffffff', this.countdownSub, 1100);
+      }
+      return;
+    }
+    this.countdownEndAt = 0;
+    this.countdownShown = 0;
+    this.showBanner('싸움 시작!', '#feca57', '', 700);
   }
 
   /** 화면 가운데 알림 (대회 종료 등) */
@@ -347,6 +381,7 @@ export class ArenaScene extends Phaser.Scene {
     if (snap && this.ring) {
       const alpha = Phaser.Math.Clamp((performance.now() - this.currAt) / SNAPSHOT_MS, 0, 1);
       this.updateLook();
+      this.updateCountdown();
       this.drawBarrier(snap.b);
       this.drawCrystals(snap);
       this.drawAreas(snap, time);
@@ -375,7 +410,7 @@ export class ArenaScene extends Phaser.Scene {
     this.currAt = performance.now();
     const me = snap.u[this.mySlot];
     const alive = me ? readCompactUnit(me).hp > 0 : false;
-    this.opts?.inputCtrl.setEnabled(!this.spectating && snap.r < 0 && alive && this.ring !== null);
+    this.opts?.inputCtrl.setEnabled(!this.spectating && !this.inCountdown && snap.r < 0 && alive && this.ring !== null);
     this.opts?.hooks?.onHudUpdate?.(snap, this.mySlot);
     // 스탯: 내 것 · 관전 · 라운드 끝은 늘 갱신, 상대는 보일 때만 (안 보이면 마지막으로 본 값)
     if (snap.s) {
@@ -434,7 +469,9 @@ export class ArenaScene extends Phaser.Scene {
         }
         this.fitCamera(true);
         const oppName = e.ring.names?.[this.opponentSlot() ?? -1] ?? '상대';
-        this.showBanner(`R${e.ring.round} · ${this.arena.name}`, '#ffffff', `vs ${oppName}`, 2200);
+        if (!this.startCountdown(e.ring.countdownMs, `R${e.ring.round} · ${this.arena.name} · vs ${oppName}`)) {
+          this.showBanner(`R${e.ring.round} · ${this.arena.name}`, '#ffffff', `vs ${oppName}`, 2200);
+        }
         break;
       }
       case 'SPECTATE': {
@@ -456,9 +493,11 @@ export class ArenaScene extends Phaser.Scene {
             this.drawArena();
           }
         }
+        this.countdownEndAt = 0;
         if (e.ring) {
           const [a, b] = e.ring.slots;
-          this.showBanner('👀 관전', '#ffffff', `${e.ring.names?.[a] ?? '?'} vs ${e.ring.names?.[b] ?? '?'}`, 1600);
+          const vs = `👀 ${e.ring.names?.[a] ?? '?'} vs ${e.ring.names?.[b] ?? '?'}`;
+          if (!this.startCountdown(e.ring.countdownMs, vs)) this.showBanner('👀 관전', '#ffffff', vs.slice(3), 1600);
         }
         break;
       }
@@ -467,6 +506,7 @@ export class ArenaScene extends Phaser.Scene {
           this.ring = null;
           this.myRing = null;
           this.spectating = false;
+          this.countdownEndAt = 0;
           this.winnerShown.clear();
           this.statsSeen.clear();
           this.curr = null;

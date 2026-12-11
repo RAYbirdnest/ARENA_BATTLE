@@ -83,6 +83,8 @@ interface WatchRing {
 const AUTO_SPECTATE_AFTER_MY_RING_MS = 3000;
 /** 관전하던 판이 끝나고 다음 판으로 넘어가기까지 */
 const AUTO_SPECTATE_NEXT_MS = 2500;
+/** 전투 시작 전 3-2-1 카운트다운 (이 동안 링을 진행하지 않음) */
+const COUNTDOWN_MS = 3000;
 
 export class LocalBotTransport implements IMatchTransport {
   mySlotId = -1;
@@ -109,6 +111,10 @@ export class LocalBotTransport implements IMatchTransport {
   private matchEnded = false;
   private duelOpts: LocalDuelOptions | null = null;
   private duelRestartAt = 0;
+  /** 이 시각 전에는 링을 진행하지 않는다 (카운트다운) */
+  private combatStartAt = 0;
+  /** 탭이 숨겨진 시각 (0이면 진행 중). 로컬 게임은 탭을 내리면 멈춘다 */
+  private pausedAt = 0;
   private duelCount = 0;
   private botDifficulty: BotDifficulty = 'NORMAL';
   private seedRng = createRng(Date.now() & 0x7fffffff);
@@ -185,6 +191,7 @@ export class LocalBotTransport implements IMatchTransport {
     });
     this.ring = { sim, pairing: null, mySlot: 0, oppSlot: 1, bot: new BotBrain(1, seed, o.botDifficulty ?? 'NORMAL'), reported: false };
     this.latestInput = createIdleInput(this.latestInput.seq);
+    this.combatStartAt = Date.now() + COUNTDOWN_MS;
     this.emitRingStart({ 0: o.myName ?? '나', 1: `연습 상대 (${this.duelCount}전)` });
   }
 
@@ -257,7 +264,8 @@ export class LocalBotTransport implements IMatchTransport {
 
   private assignmentOf(w: WatchRing): RingAssignment {
     const st = w.sim.state;
-    return { ringId: st.ringId, round: st.round, arenaId: st.arenaId, slots: st.slots, vsAi: true, names: w.names };
+    const countdownMs = Math.max(0, this.combatStartAt - Date.now());
+    return { ringId: st.ringId, round: st.round, arenaId: st.arenaId, slots: st.slots, vsAi: true, names: w.names, ...(countdownMs > 0 ? { countdownMs } : {}) };
   }
 
   /** 보고 있는 판이 끝났으면 진행 중인 다른 판으로 */
@@ -282,11 +290,39 @@ export class LocalBotTransport implements IMatchTransport {
   private startLoop(): void {
     this.lastLoopAt = performance.now();
     this.tickDebtMs = 0;
+    this.pausedAt = 0;
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibility);
     // 탭이 백그라운드여도 setInterval은 (느리게나마) 돈다. requestAnimationFrame은 멈추므로 쓰지 않는다.
     this.loopId = window.setInterval(() => this.loop(), TICK_MS / 2);
   }
 
+  /**
+   * 탭이 숨겨지면 멈추고, 돌아오면 멈춘 시간만큼 정비 · 전투 마감을 미룬다.
+   * (숨긴 탭은 브라우저가 타이머를 느리게 돌려 전투가 시간 제한에 걸려 무작위 승패가 나던 문제)
+   * 온라인 대전은 남들이 기다릴 수 없으므로 이렇게 멈추지 않는다.
+   */
+  private readonly onVisibility = (): void => {
+    if (document.hidden) {
+      if (!this.pausedAt) this.pausedAt = Date.now();
+      return;
+    }
+    if (!this.pausedAt) return;
+    const dt = Date.now() - this.pausedAt;
+    this.pausedAt = 0;
+    const d = this.director;
+    if (d && d.state.phase !== 'ENDED') d.state.phaseEndsAt += dt;
+    if (this.combatStartAt) this.combatStartAt += dt;
+    if (this.duelRestartAt) this.duelRestartAt += dt;
+    if (this.autoSpectateAt) this.autoSpectateAt += dt;
+    this.lastLoopAt = performance.now();
+    this.tickDebtMs = 0;
+    this.emitState(true);
+  };
+
   private stop(): void {
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
+    this.pausedAt = 0;
+    this.combatStartAt = 0;
     if (this.loopId !== null) window.clearInterval(this.loopId);
     this.loopId = null;
     this.ring = null;
@@ -297,6 +333,7 @@ export class LocalBotTransport implements IMatchTransport {
   }
 
   private loop(): void {
+    if (this.pausedAt) return;
     const t = performance.now();
     this.tickDebtMs += Math.min(500, t - this.lastLoopAt);
     this.lastLoopAt = t;
@@ -308,6 +345,7 @@ export class LocalBotTransport implements IMatchTransport {
     while (this.tickDebtMs >= TICK_MS && steps < 5) {
       this.tickDebtMs -= TICK_MS;
       steps++;
+      if (Date.now() < this.combatStartAt) continue; // 카운트다운 중
       this.stepRing();
       this.stepOthers();
     }
@@ -417,6 +455,9 @@ export class LocalBotTransport implements IMatchTransport {
   private startRings(pairings: Pairing[]): void {
     const d = this.director;
     if (!d) return;
+    // 3-2-1 카운트다운: 모든 링이 같이 시작. 전투 마감도 그만큼 미룬다
+    this.combatStartAt = Date.now() + COUNTDOWN_MS;
+    d.state.phaseEndsAt += COUNTDOWN_MS;
     for (const pr of pairings) {
       const parts = d.buildRingParticipants(pr);
       const seed = nextInt(this.seedRng, 0x7fffffff);
@@ -455,9 +496,10 @@ export class LocalBotTransport implements IMatchTransport {
       slots: r.sim.state.slots,
       vsAi: true,
       names,
+      countdownMs: Math.max(0, this.combatStartAt - Date.now()),
     };
     this.eventEm.emit({ type: 'RING_START', ring });
-    this.snapEm.emit(r.sim.snapshot());
+    this.snapEm.emit(r.sim.snapshot(true));
   }
 
   private emitState(force: boolean): void {

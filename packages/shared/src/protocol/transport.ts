@@ -41,6 +41,8 @@ export interface RingAssignment {
   vsAi: boolean;
   /** 화면에 띄울 이름 (슬롯 → 닉네임 · 잔상 이름) */
   names?: Readonly<Record<number, string>>;
+  /** 전투 시작까지 남은 시간(ms) — 이 동안 3-2-1 카운트다운 (없으면 바로 시작) */
+  countdownMs?: number;
 }
 
 /** 관전할 수 있는 링 (내 링 제외) */
