@@ -66,6 +66,8 @@ export type MatchEvent =
   | { type: 'SPECTATE'; ring: RingAssignment | null }
   | { type: 'PHASE'; phase: MatchPhase; round: number }
   | { type: 'ELIMINATED'; slotId: number; placement: number }
+  /** 빠른 채팅 · 이모트 (data/quickChat.ts 번호). 매치 전체에 보임 */
+  | { type: 'CHAT'; slotId: number; chatId: number }
   /** canSpectate: 대회가 아직 진행 중이라 탈락 후에도 관전할 수 있음 */
   | { type: 'MATCH_END'; placement: number; roundWins: number; canSpectate?: boolean };
 
@@ -89,6 +91,9 @@ export interface IMatchTransport {
   onRingSnapshot(cb: (snap: CompactRingSnapshot) => void): Unsubscribe;
   onEvent(cb: (event: MatchEvent) => void): Unsubscribe;
   onConnectionState(cb: (state: ConnectionState) => void): Unsubscribe;
+
+  /** 빠른 채팅 · 이모트 보내기 (정해진 번호만, 너무 빠르면 무시) */
+  sendChat?(chatId: number): void;
 
   /** 관전: 이번 라운드에 진행 중이거나 끝난 다른 링 (관전을 지원하지 않으면 없음) */
   spectateRings?(): SpectateRingInfo[];

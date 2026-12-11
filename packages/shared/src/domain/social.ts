@@ -42,10 +42,13 @@ export function dmPairKey(a: string, b: string): string {
   return a < b ? `${a}_${b}` : `${b}_${a}`;
 }
 
+/** 제어 문자 · 보이지 않는 글자 · 줄 구분자 (줄바꿈 꾸미기 · 빈 글 방지) */
+const CONTROL_CHARS = new RegExp('[\\u0000-\\u001f\\u007f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]', 'g');
+
 /** 보낼 글 정리: 제어 문자 제거 · 공백 줄이기 · 길이 자르기 */
 export function cleanChatText(text: string): string {
   return text
-    .replace(/[\u0000-\u001f\u007f​-‏ -‮⁠-⁯﻿]/g, '')
+    .replace(CONTROL_CHARS, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, SOCIAL_RULES.CHAT_MAX_LEN);

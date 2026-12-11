@@ -30,6 +30,7 @@ import { RingSimulator } from '@augmentia/shared/simulation/ringSimulator';
 import type { CompactRingSnapshot } from '@augmentia/shared/domain/ringState';
 import type { CosmeticLook } from '@augmentia/shared/data/cosmetics';
 import { randomBotLook } from '../engine/rendering/cosmeticLooks';
+import { BOT_REPLIES, QUICK_CHAT_BY_ID, QUICK_CHAT_RULES } from '@augmentia/shared/data/quickChat';
 
 export interface LocalTournamentOptions {
   myName: string;
@@ -116,6 +117,9 @@ export class LocalBotTransport implements IMatchTransport {
   private matchEnded = false;
   private duelOpts: LocalDuelOptions | null = null;
   private duelRestartAt = 0;
+  /** 빠른 채팅: 슬롯별 마지막 시각 · 봇이 보낼 답 (루프에서 시간이 되면 보냄 — 일시정지 중엔 멈춤) */
+  private chatAt = new Map<number, number>();
+  private botChats: { at: number; slot: number; chatId: number }[] = [];
   /** 연습전 외형 (토너먼트는 매치 상태의 선수 외형) */
   private duelLooks: Record<number, CosmeticLook> = {};
   /** 이 시각 전에는 링을 진행하지 않는다 (카운트다운) */
@@ -243,6 +247,36 @@ export class LocalBotTransport implements IMatchTransport {
     return this.connEm.on(cb);
   }
 
+  sendChat(chatId: number): void {
+    if (this.mode === 'IDLE' || !QUICK_CHAT_BY_ID[chatId]) return;
+    if (!this.emitChat(this.mySlotId, chatId)) return;
+    // 봇 반응: 지금 내 상대(영혼 잔상 제외), 없으면 아무 봇이 가끔
+    const opp = this.ring && !this.ring.sim.ended ? this.ring.oppSlot : null;
+    const alive = this.director?.state.players.filter((p) => p.isBot && !p.eliminated).map((p) => p.slotId) ?? [];
+    const replier = opp !== null && opp !== MATCH_RULES.ECHO_SLOT ? opp : this.mode === 'DUEL' ? 1 : pickOne(this.seedRng, alive);
+    const options = BOT_REPLIES[chatId];
+    if (replier === undefined || replier === null || !options || Math.random() > 0.45) return;
+    const reply = options[Math.floor(Math.random() * options.length)];
+    if (reply !== undefined) this.botChats.push({ at: Date.now() + 700 + Math.random() * 900, slot: replier, chatId: reply });
+  }
+
+  /** 도배 제한을 지키면 CHAT 이벤트를 보내고 true */
+  private emitChat(slot: number, chatId: number): boolean {
+    const now = Date.now();
+    if (now - (this.chatAt.get(slot) ?? 0) < QUICK_CHAT_RULES.MIN_INTERVAL_MS) return false;
+    this.chatAt.set(slot, now);
+    this.eventEm.emit({ type: 'CHAT', slotId: slot, chatId });
+    return true;
+  }
+
+  private flushBotChats(): void {
+    if (this.botChats.length === 0) return;
+    const now = Date.now();
+    const due = this.botChats.filter((c) => c.at <= now);
+    this.botChats = this.botChats.filter((c) => c.at > now);
+    for (const c of due) this.emitChat(c.slot, c.chatId);
+  }
+
   get spectatingRingId(): string | null {
     return this.spectateId;
   }
@@ -339,6 +373,7 @@ export class LocalBotTransport implements IMatchTransport {
     if (d && d.state.phase !== 'ENDED') d.state.phaseEndsAt += dt;
     if (this.combatStartAt) this.combatStartAt += dt;
     if (this.duelRestartAt) this.duelRestartAt += dt;
+    for (const c of this.botChats) c.at += dt;
     if (this.autoSpectateAt) this.autoSpectateAt += dt;
     this.lastLoopAt = performance.now();
     this.tickDebtMs = 0;
@@ -355,6 +390,8 @@ export class LocalBotTransport implements IMatchTransport {
     this.others = [];
     this.spectateId = null;
     this.autoSpectateAt = 0;
+    this.botChats = [];
+    this.chatAt.clear();
     this.director = null;
   }
 
@@ -382,6 +419,7 @@ export class LocalBotTransport implements IMatchTransport {
       if (sim) this.snapEm.emit(sim.snapshot());
     }
     if (this.mode === 'TOURNAMENT') this.updateAutoSpectate();
+    this.flushBotChats();
 
     if (this.mode === 'DUEL' && this.ring?.sim.ended && this.duelRestartAt > 0 && Date.now() >= this.duelRestartAt) {
       this.duelRestartAt = 0;
@@ -426,6 +464,12 @@ export class LocalBotTransport implements IMatchTransport {
       return;
     }
     this.autoSpectateAt = Date.now() + AUTO_SPECTATE_AFTER_MY_RING_MS;
+    // 상대 봇이 가끔 한마디 (이기면 놀리고, 지면 인사)
+    if (r.oppSlot !== MATCH_RULES.ECHO_SLOT && Math.random() < 0.35) {
+      const won = r.sim.state.winnerSlot === r.oppSlot;
+      const pool = won ? [102, 8, 2] : [2, 105, 3];
+      this.botChats.push({ at: Date.now() + 900 + Math.random() * 700, slot: r.oppSlot, chatId: pool[Math.floor(Math.random() * pool.length)] ?? 2 });
+    }
     if (this.director && r.pairing) {
       const gold: Record<number, number> = {};
       for (const slot of r.sim.state.slots) gold[slot] = r.sim.state.units[slot]?.counters.goldEarned ?? 0;

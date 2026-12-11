@@ -36,10 +36,15 @@ jobs:
 
       - name: 클라이언트 빌드
         run: npm run build:client
-        # Firebase 키를 넣으려면 저장소 Settings → Secrets and variables → Actions → Variables 에
-        # VITE_FIREBASE_* 값을 등록하고 아래 env 를 풀어 준다. 지금은 비워 두면 오프라인(봇전) 모드로 동작한다.
-        # env:
-        #   VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+        # Firebase 웹 설정 (공개 값이라 Secrets가 아니라 Variables에 둔다): 저장소 Settings →
+        # Secrets and variables → Actions → Variables 에 VITE_FIREBASE_* 를 등록하면 온라인 모드로 배포된다.
+        # 등록하지 않으면 빈 값 → 오프라인(봇전) 모드. 자세한 순서: firebase/SETUP.md
+        env:
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_DATABASE_URL: ${{ vars.VITE_FIREBASE_DATABASE_URL }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
 
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -20,6 +20,7 @@ import { InputController } from '../input/InputController';
 import { canSeePoint, canSeeUnit, fogLiftedAt, inRevealZone, RevealZone, Viewer, visionPolygon, visionProfileFor } from '@augmentia/shared/simulation/vision';
 import { cameraTaus, settings, zoomFactor } from '../settings';
 import { hexToInt, JOB_PALETTES } from './rendering/AssetManifest';
+import { QUICK_CHAT_BY_ID, QUICK_CHAT_RULES } from '@augmentia/shared/data/quickChat';
 import { AURA_COLORS, CLOAK_STYLES, CloakStyle, emblemIcon, titleName, WEAPON_STYLES } from './rendering/cosmeticLooks';
 
 /** 무지개 색 (성광 오라 · 오로라 망토) */
@@ -136,6 +137,11 @@ export class ArenaScene extends Phaser.Scene {
   private winnerShown = new Set<string>();
   /** 스탯: 슬롯 → 마지막으로 본 값 (상대는 보일 때만 갱신) */
   private statsSeen = new Map<number, { cs: number[]; tick: number }>();
+
+  /** 빠른 채팅 말풍선 (슬롯 → 글자 · 사라질 시각) */
+  private bubbles = new Map<number, { t: Phaser.GameObjects.Text; until: number }>();
+  /** 이번 프레임에 그린 선수 위치 · 이름표 높이 (말풍선 자리) */
+  private drawnAt = new Map<number, { x: number; y: number }>();
 
   // 전투 시작 카운트다운 (3-2-1)
   private countdownEndAt = 0;
@@ -394,6 +400,7 @@ export class ArenaScene extends Phaser.Scene {
       this.drawEntities(snap);
       this.drawProjectiles(snap, alpha);
       this.drawUnits(snap, alpha, time);
+      this.updateBubbles(time);
       this.drawBushesOver();
       this.drawFog();
       this.drawLastSeen(time);
@@ -520,6 +527,15 @@ export class ArenaScene extends Phaser.Scene {
           this.opts?.inputCtrl.setEnabled(false);
         }
         break;
+      case 'CHAT': {
+        // 같은 판 선수만 말풍선. 안개 속 상대는 위치가 드러나지 않게 말풍선을 띄우지 않음 (채팅 기록에만)
+        const slot = e.slotId;
+        if (!this.ring?.slots.includes(slot)) break;
+        if (slot !== this.mySlot && !settings.get().showChat) break;
+        if (!this.isVisible(slot)) break;
+        this.showBubble(slot, e.chatId);
+        break;
+      }
       case 'RING': {
         const ev = e.event;
         if (ev.type === 'HIT') {
@@ -561,6 +577,11 @@ export class ArenaScene extends Phaser.Scene {
     const y = ((clientY - rect.top) / rect.height) * this.scale.height;
     const p = this.cameras.main.getWorldPoint(x, y);
     return { x: p.x, y: p.y };
+  }
+
+  /** 선수 이름 (채팅 기록용) */
+  nameOf(slot: number): string | null {
+    return this.ring?.names?.[slot] ?? null;
   }
 
   private unitPos(slot: number): { x: number; y: number } | null {
@@ -996,6 +1017,7 @@ export class ArenaScene extends Phaser.Scene {
         label.name.setVisible(false);
         label.status.setVisible(false);
         label.title?.setVisible(false);
+        this.drawnAt.delete(slot);
         continue;
       }
       const bodyAlpha = dead ? 0.3 : stealthed ? 0.45 : 1;
@@ -1076,9 +1098,39 @@ export class ArenaScene extends Phaser.Scene {
       const showName = !mine || this.spectating;
       label.name.setVisible(showName).setPosition(x, top - 3).setAlpha(bodyAlpha);
       label.title?.setVisible(showName).setPosition(x, top - 18).setAlpha(bodyAlpha);
+      this.drawnAt.set(slot, { x, y: top - 3 - (showName ? 15 : 0) - (showName && label.title ? 13 : 0) });
       const st = STATUS_LABELS.find(([flag]) => (u.flags & flag) !== 0);
       label.status.setVisible(!!st && !dead).setPosition(x, y + R + 6);
       if (st) label.status.setText(st[1]).setColor(st[2]);
+    }
+  }
+
+  private showBubble(slot: number, chatId: number): void {
+    const q = QUICK_CHAT_BY_ID[chatId];
+    if (!q) return;
+    this.bubbles.get(slot)?.t.destroy();
+    const t = this.add.text(0, 0, q.text, q.emote
+      ? { fontFamily: 'system-ui, sans-serif', fontSize: '28px' }
+      : { fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#14151c', backgroundColor: '#f1f2f6', padding: { x: 7, y: 4 } },
+    ).setOrigin(0.5, 1).setDepth(57).setVisible(false);
+    this.bubbles.set(slot, { t, until: this.time.now + QUICK_CHAT_RULES.BUBBLE_MS });
+  }
+
+  /** 말풍선: 선수 머리 위를 따라다니고, 안 보이게 되거나 시간이 지나면 사라짐 */
+  private updateBubbles(time: number): void {
+    for (const [slot, b] of this.bubbles) {
+      const at = this.drawnAt.get(slot);
+      if (time > b.until) {
+        b.t.destroy();
+        this.bubbles.delete(slot);
+        continue;
+      }
+      if (!at || !this.isVisible(slot)) {
+        b.t.setVisible(false);
+        continue;
+      }
+      const left = b.until - time;
+      b.t.setVisible(true).setPosition(at.x, at.y - 4).setAlpha(left < 400 ? left / 400 : 1);
     }
   }
 
@@ -1147,6 +1199,9 @@ export class ArenaScene extends Phaser.Scene {
       l.title?.destroy();
     }
     this.labels.clear();
+    for (const b of this.bubbles.values()) b.t.destroy();
+    this.bubbles.clear();
+    this.drawnAt.clear();
   }
 
   private floatText(slot: number, text: string, color: string, size: number): void {

@@ -2,7 +2,7 @@ import './styles/base.css';
 import './styles/hud.css';
 import Phaser from 'phaser';
 import { ARCANE_ARTS } from '@augmentia/shared/data/arcaneArts';
-import { COMBAT_RULES, JobId, SIM } from '@augmentia/shared/data/constants';
+import { COMBAT_RULES, JobId, MATCH_RULES, SIM } from '@augmentia/shared/data/constants';
 import { getJobSkills } from '@augmentia/shared/data/skills';
 import { CompactRingSnapshot, readCompactUnit, ReadStats } from '@augmentia/shared/domain/ringState';
 import { computeUnitStats } from '@augmentia/shared/domain/statCalculator';
@@ -25,6 +25,7 @@ import { SettingsPanel } from './ui/SettingsPanel';
 import { StatsData, StatsPanel } from './ui/StatsPanel';
 import { BuildCard } from './ui/BuildCard';
 import { SpectateBar } from './ui/SpectateBar';
+import { QuickChatUI } from './ui/QuickChatUI';
 
 const uiMount = document.body;
 const arenaScene = new ArenaScene();
@@ -216,8 +217,19 @@ function winnerName(state: MatchPublicState): string {
   return state.players.find((p) => p.placement === 1)?.name ?? '?';
 }
 
+/** 채팅 기록에 쓸 선수 이름 */
+function playerName(slot: number): string {
+  if (slot === MATCH_RULES.ECHO_SLOT) return '영혼 잔상';
+  return lastState?.players.find((p) => p.slotId === slot)?.name ?? arenaScene.nameOf(slot) ?? `플레이어 ${slot}`;
+}
+
+const quickChat = new QuickChatUI((chatId) => activeTransport?.sendChat?.(chatId));
+
 function onMatchEvent(e: MatchEvent, mySlotId: number): void {
   switch (e.type) {
+    case 'CHAT':
+      quickChat.add(playerName(e.slotId), e.chatId, e.slotId === mySlotId);
+      break;
     case 'MATCH_END':
       setTxt('txt-status', e.placement === 1 ? '👑 우승!' : `최종 ${e.placement}위`);
       break;
@@ -399,6 +411,7 @@ function unmountMatch(): void {
   statsPanel.close();
   buildCard.hide();
   spectateBar.hide();
+  quickChat.clear();
   updateBarrierText(null);
   updateMyHp(null);
   myRing = null;

@@ -13,10 +13,12 @@ const CHOICES: Choice<'cameraFollow' | 'zoom' | 'castMode'>[] = [
   { key: 'castMode', label: '스킬 시전 (PC)', options: [['release', '누르고 떼기'], ['press', '누르면 바로']], hint: '누르고 떼기: 누르는 동안 범위가 보이고 떼면 시전' },
 ];
 
-const TOGGLES: { key: 'cameraLookAhead' | 'showDamageNumbers' | 'showTooltips'; label: string }[] = [
+const TOGGLES: { key: 'cameraLookAhead' | 'showDamageNumbers' | 'showTooltips' | 'showChat' | 'chatFilter'; label: string }[] = [
   { key: 'cameraLookAhead', label: '바라보는 쪽 미리 보기' },
   { key: 'showDamageNumbers', label: '피해 숫자 표시' },
   { key: 'showTooltips', label: '설명 툴팁' },
+  { key: 'showChat', label: '인게임 채팅 · 말풍선 보기' },
+  { key: 'chatFilter', label: '채팅 욕설 가리기' },
 ];
 
 export class SettingsPanel {

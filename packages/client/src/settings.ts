@@ -22,6 +22,10 @@ export interface GameSettings {
   aimSensitivity: number;
   /** 모바일 이동 조이스틱 감도 (높을수록 조금만 밀어도 최고 속도) 0.5~2 */
   joystickSensitivity: number;
+  /** 인게임 빠른 채팅 · 말풍선 보기 (내 것은 항상 보임) */
+  showChat: boolean;
+  /** 채팅 욕설 가리기 */
+  chatFilter: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -35,6 +39,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   showTooltips: true,
   aimSensitivity: 1,
   joystickSensitivity: 1,
+  showChat: true,
+  chatFilter: true,
 };
 
 const KEY = 'augmentia.settings.v1';

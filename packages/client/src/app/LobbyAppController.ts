@@ -16,6 +16,8 @@ import { MatchResultModal } from '../ui/MatchResultModal';
 import { describeError } from '../ui/errorText';
 import { ensureSignedIn, FirebaseConfigInput, initFirebase } from '../net/firebaseClient';
 import { LocalBotTransport } from '../net/LocalBotTransport';
+import { SocialService } from '../net/socialService';
+import { SocialDock } from '../ui/SocialDock';
 import { UserProfileDoc, UserProfileRepository } from '../net/UserProfileRepository';
 
 export interface MatchMountOptions {
@@ -42,6 +44,7 @@ export class LobbyAppController {
   private profile: UserProfileDoc | null = null;
   private lobby!: LobbyView;
   private result!: MatchResultModal;
+  private social: SocialService | null = null;
   private shell!: AppShellHooks;
   private transport: LocalBotTransport | null = null;
   private offEvents: (() => void) | null = null;
@@ -66,7 +69,10 @@ export class LobbyAppController {
         const ok = await this.repo.reserveNickname(this.uid, name);
         if (ok) {
           await this.reload();
-          if (this.profile) void syncLeaderboard(this.profile);
+          if (this.profile) {
+            void syncLeaderboard(this.profile);
+            this.social?.setName(this.profile.nickname);
+          }
         }
         return ok;
       },
@@ -86,6 +92,9 @@ export class LobbyAppController {
     const services = initFirebase(config);
     this.online = services.online;
     this.uid = await ensureSignedIn();
+    // 로비 채팅 · 친구 (오프라인이면 패널에 '온라인 연결 필요'만 보임)
+    this.social = new SocialService(services.rtdb, this.uid, services.online);
+    new SocialDock(this.social);
     this.profile = await this.repo.loadOrCreateProfile(this.uid);
     // 시즌 넘김 · 과제 갱신 (실패해도 로비는 연다)
     try {
@@ -97,6 +106,7 @@ export class LobbyAppController {
     }
     this.lobby.show(this.profile);
     void syncLeaderboard(this.profile);
+    void this.social.start(this.profile.nickname);
     if (!this.online) this.lobby.setToast('오프라인 모드: 진행도는 이 브라우저에만 저장돼요.');
   }
 
@@ -150,6 +160,7 @@ export class LobbyAppController {
     this.lobby.hide();
     document.body.classList.add('in-match');
     document.body.dataset.matchMode = mode;
+    this.social?.setPresence('match');
     const jobs = new Map<number, JobId>();
     this.offEvents = t.onEvent((e) => this.onMatchEvent(e));
     const offState = t.onMatchState((s) => {
@@ -172,6 +183,7 @@ export class LobbyAppController {
     this.transport = null;
     this.shell.unmountMatch();
     document.body.classList.remove('in-match');
+    this.social?.setPresence('lobby');
     delete document.body.dataset.matchMode;
   }
 
