@@ -1,5 +1,6 @@
 import '../styles/settings.css';
 import { GameSettings, settings } from '../settings';
+import { coach } from './CoachTips';
 
 // =============================================================================
 // 옵션 창 — 로비 상단 ⚙️ · 경기 중 상단 ⚙️ 에서 연다. Esc · 바깥 누르기 · 닫기로 닫힌다.
@@ -13,10 +14,11 @@ const CHOICES: Choice<'cameraFollow' | 'zoom' | 'castMode'>[] = [
   { key: 'castMode', label: '스킬 시전 (PC)', options: [['release', '누르고 떼기'], ['press', '누르면 바로']], hint: '누르고 떼기: 누르는 동안 범위가 보이고 떼면 시전' },
 ];
 
-const TOGGLES: { key: 'cameraLookAhead' | 'showDamageNumbers' | 'showTooltips' | 'showChat' | 'chatFilter'; label: string }[] = [
+const TOGGLES: { key: 'cameraLookAhead' | 'showDamageNumbers' | 'showTooltips' | 'showCoachTips' | 'showChat' | 'chatFilter'; label: string }[] = [
   { key: 'cameraLookAhead', label: '바라보는 쪽 미리 보기' },
   { key: 'showDamageNumbers', label: '피해 숫자 표시' },
   { key: 'showTooltips', label: '설명 툴팁' },
+  { key: 'showCoachTips', label: '첫 경기 도움말 팁' },
   { key: 'showChat', label: '인게임 채팅 · 말풍선 보기' },
   { key: 'chatFilter', label: '채팅 욕설 가리기' },
 ];
@@ -87,6 +89,14 @@ export class SettingsPanel {
           ${TOGGLES.slice(1).map((t) => this.toggleRow(t, s)).join('')}
         </section>
 
+        <section>
+          <h4>📖 도움말</h4>
+          <div class="set-row set-help">
+            <button class="set-help-btn" data-open-guide>게임 가이드 보기</button>
+            <button class="set-help-btn" data-coach-reset>도움말 팁 다시 보기</button>
+          </div>
+        </section>
+
         <div class="set-foot"><button class="set-reset" data-reset>기본값으로</button></div>
       </div>
     `;
@@ -117,6 +127,17 @@ export class SettingsPanel {
 
   private bind(): void {
     this.root.querySelector('[data-close]')?.addEventListener('click', () => this.close());
+    // 가이드는 문서 전체의 [data-open-guide] 처리(main.ts)가 연다. 옵션 창은 닫아 준다
+    this.root.querySelector('[data-open-guide]')?.addEventListener('click', () => this.close());
+    this.root.querySelector('[data-coach-reset]')?.addEventListener('click', (e) => {
+      coach.reset();
+      settings.set({ showCoachTips: true });
+      const btn = e.currentTarget as HTMLButtonElement;
+      btn.textContent = '다음 경기부터 다시 보여요 ✓';
+      btn.disabled = true;
+      const box = this.root.querySelector<HTMLInputElement>('[data-toggle="showCoachTips"]');
+      if (box) box.checked = true;
+    });
     this.root.querySelector('[data-reset]')?.addEventListener('click', () => {
       settings.reset();
       this.render();

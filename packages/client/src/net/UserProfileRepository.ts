@@ -41,7 +41,7 @@ import {
   JobMasteryState,
   SoulProgressionState,
 } from '@augmentia/shared/domain/progression';
-import { getFirebaseServices } from './firebaseClient';
+import { getFirebaseServices, getServerNowMs } from './firebaseClient';
 
 export interface CosmeticPartsLoadout {
   body: string;
@@ -128,7 +128,7 @@ export class UserProfileRepository {
       return snap.data() as UserProfileDoc;
     }
 
-    const now = Date.now();
+    const now = getServerNowMs();
     const fresh: UserProfileDoc = {
       uid,
       nickname: `기사_${uid.slice(0, 5)}`,
@@ -190,7 +190,7 @@ export class UserProfileRepository {
       const nameSnap = await tx.get(nameRef);
       if (nameSnap.exists() && nameSnap.data().uid !== uid) return false;
 
-      tx.set(nameRef, { uid, displayName: trimmed, createdAt: Date.now() });
+      tx.set(nameRef, { uid, displayName: trimmed, createdAt: getServerNowMs() });
       tx.update(userRef, { nickname: trimmed });
       return true;
     });
@@ -294,7 +294,7 @@ export class UserProfileRepository {
 
       const nextProfile: UserProfileDoc = {
         ...data,
-        lastLoginAt: Date.now(),
+        lastLoginAt: getServerNowMs(),
         economy: {
           ...data.economy,
           soulStones: data.economy.soulStones + gainedSoulStones,
@@ -332,7 +332,7 @@ export class UserProfileRepository {
         },
       };
       // 과제 진행: 오늘 · 이번 주 과제일 때만 (날이 바뀌었으면 refreshQuests() 후 다음 판부터)
-      const now = Date.now();
+      const now = getServerNowMs();
       if (data.quests && data.quests.day === questDayIndex(now) && data.quests.week === questWeekIndex(now)) {
         nextProfile.quests = applyMatchToQuests(data.quests, { jobId: params.jobId, rank: params.rank, roundWins: params.roundWins });
       }
@@ -512,7 +512,7 @@ export class UserProfileRepository {
   }
 
   /** 오늘 남은 운명석 충전 횟수 · 다음 충전 가능 시각 (UI 표시용) */
-  public static fateChargeStatus(profile: UserProfileDoc, now = Date.now()): { remainingToday: number; nextAvailableAt: number; full: boolean } {
+  public static fateChargeStatus(profile: UserProfileDoc, now = getServerNowMs()): { remainingToday: number; nextAvailableAt: number; full: boolean } {
     const today = questDayIndex(now);
     const used = profile.economy.adRewardDay === today ? profile.economy.adRewardsToday ?? 0 : 0;
     return {
@@ -531,7 +531,7 @@ export class UserProfileRepository {
       const snap = await tx.get(userRef);
       if (!snap.exists()) throw new Error('USER_NOT_FOUND');
       const data = snap.data() as UserProfileDoc;
-      const now = Date.now();
+      const now = getServerNowMs();
       const status = UserProfileRepository.fateChargeStatus(data, now);
       if (status.full) throw new Error('FATE_STONES_FULL');
       if (status.remainingToday <= 0) throw new Error('FATE_DAILY_LIMIT');
@@ -591,7 +591,7 @@ export class UserProfileRepository {
         economy: { ...data.economy, soulStones: data.economy.soulStones + def.rewardSoulStones },
         progression: {
           ...data.progression,
-          achievements: { ...data.progression.achievements, [achievementId]: Date.now() },
+          achievements: { ...data.progression.achievements, [achievementId]: getServerNowMs() },
           ownedCosmetics: cos && !data.progression.ownedCosmetics.includes(cos)
             ? [...data.progression.ownedCosmetics, cos]
             : data.progression.ownedCosmetics,
@@ -611,7 +611,7 @@ export class UserProfileRepository {
       if (!snap.exists()) throw new Error('USER_NOT_FOUND');
       const data = snap.data() as UserProfileDoc;
       const hasRebirthJob = data.progression.unlockedJobs.some((j) => isRebirthJob(j));
-      const quests = refreshQuestState(data.quests, uid, Date.now(), hasRebirthJob);
+      const quests = refreshQuestState(data.quests, uid, getServerNowMs(), hasRebirthJob);
       if (quests === data.quests) return data;
       const next: UserProfileDoc = { ...data, quests };
       tx.set(userRef, next);
@@ -648,7 +648,7 @@ export class UserProfileRepository {
       const snap = await tx.get(userRef);
       if (!snap.exists()) throw new Error('USER_NOT_FOUND');
       const data = snap.data() as UserProfileDoc;
-      const current = seasonIdAt(Date.now());
+      const current = seasonIdAt(getServerNowMs());
       const prev = data.season ?? { id: 0, peakRating: data.stats.rating };
       if (prev.id >= current) return { profile: data, reward: null };
       const reward = seasonRewardFor(prev.peakRating, data.progression.ownedCosmetics);
@@ -681,7 +681,7 @@ export class UserProfileRepository {
   }): Promise<void> {
     const { db } = getFirebaseServices();
     const colRef = collection(db, 'spiritEchoes', `R${params.round}`, 'pool');
-    await addDoc(colRef, { ...params, recordedAt: Date.now() });
+    await addDoc(colRef, { ...params, recordedAt: getServerNowMs() });
   }
 
   /** 홀수 라운드용 영혼 잔상 1건 랜덤 조회 */

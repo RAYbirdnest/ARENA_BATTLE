@@ -19,6 +19,8 @@
   //   dm/{uidA_uidB}/{msgId}        { from, to, text, at }         친구 1:1 (uid 정렬)
   //   reports/{id}                  신고 (쓰기만, 읽기는 콘솔에서)
   //   bans/{uid}                    이용 정지 (콘솔에서 true로 넣으면 채팅 · 신청 불가)
+  //   status                        서버 상태 { maintenance, maintenanceMessage, maintenanceEnd, notice, noticeLevel }
+  //                                 누구나 읽기(로그인 전에도), 쓰기는 콘솔에서만 (firebase/SETUP.md 5단계)
   //
   // 온라인 매치(매칭 · 링 스냅샷) 경로는 매칭을 만들 때 여기에 추가한다. 그 전까지는 모두 거부.
   // ===========================================================================
@@ -155,6 +157,11 @@
       "$uid": {
         ".read": "auth != null && auth.uid === $uid"
       }
+    },
+
+    "status": {
+      ".read": true,
+      ".write": false
     }
   }
 }

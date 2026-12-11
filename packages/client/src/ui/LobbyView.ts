@@ -181,6 +181,7 @@ export class LobbyView {
             })()}
             <button id="lb-edit-name" class="lb-mini-btn">이름 변경</button>
             <button class="lb-mini-btn" data-open-settings title="소리 · 카메라 · 조작 옵션">⚙️ 옵션</button>
+            <button class="lb-mini-btn" data-open-guide title="게임 흐름 안내">❓ 가이드</button>
           </div>
           <div class="lb-soul-bar-wrap">
             <span>영혼 Lv.${p.progression.soulLevel}/${PROGRESSION_RULES.MAX_SOUL_LEVEL}</span>

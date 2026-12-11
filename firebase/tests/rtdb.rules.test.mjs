@@ -189,6 +189,17 @@ await test('[거부] 이용 정지 스스로 풀기', async () => {
   await assertFails(db(A).ref(`bans/${A}`).remove());
 });
 
+// --- 서버 상태 (점검 · 공지)
+await test('[허용] 로그인 전에도 서버 상태 읽기', async () => {
+  await seed({ status: { maintenance: true, maintenanceMessage: '점검 중' } });
+  await assertSucceeds(anon().ref('status').get());
+});
+await test('[거부] 서버 상태 바꾸기 (점검 끄기)', async () => {
+  await seed({ status: { maintenance: true } });
+  await assertFails(db(A).ref('status/maintenance').set(false));
+  await assertFails(anon().ref('status').remove());
+});
+
 // ---------------------------------------------------------------- 결과
 await env.cleanup();
 const failed = results.filter((r) => !r.ok);

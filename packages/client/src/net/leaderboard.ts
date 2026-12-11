@@ -44,7 +44,7 @@ export async function syncLeaderboard(p: UserProfileDoc): Promise<void> {
       nickname: p.nickname,
       rating: boardRatingOf(p),
       jobId: p.loadout.selectedJobId,
-      updatedAt: Date.now(),
+      updatedAt: getServerNowMs(),
     });
   } catch (err) {
     console.warn('[leaderboard] 기록 올리기 실패', err);

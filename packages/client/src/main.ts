@@ -1,5 +1,6 @@
 import './styles/base.css';
 import './styles/hud.css';
+import './styles/system.css';
 import Phaser from 'phaser';
 import { ARCANE_ARTS } from '@augmentia/shared/data/arcaneArts';
 import { COMBAT_RULES, JobId, MATCH_RULES, SIM } from '@augmentia/shared/data/constants';
@@ -26,6 +27,9 @@ import { StatsData, StatsPanel } from './ui/StatsPanel';
 import { BuildCard } from './ui/BuildCard';
 import { SpectateBar } from './ui/SpectateBar';
 import { QuickChatUI } from './ui/QuickChatUI';
+import { bootScreen } from './ui/BootScreen';
+import { guide } from './ui/GuideView';
+import { coach } from './ui/CoachTips';
 
 const uiMount = document.body;
 const arenaScene = new ArenaScene();
@@ -180,6 +184,11 @@ function updateCombatHud(snap: CompactRingSnapshot, mySlotId: number): void {
     myRingEnded = true;
     refreshSpectateBar();
   }
+  if (snap.r < 0) {
+    const sec = snap.t / SIM.TICK_RATE;
+    if (sec >= 8 && sec < COMBAT_RULES.BARRIER_SHRINK_START_SEC - 6) coach.show('fog');
+    else if (sec >= COMBAT_RULES.BARRIER_SHRINK_START_SEC - 4 && sec < COMBAT_RULES.BARRIER_SHRINK_START_SEC) coach.show('barrier');
+  }
   const u = readCompactUnit(me);
   const cds: [string, number][] = [
     ['q', u.cooldownSec.Q], ['e', u.cooldownSec.E], ['r', u.cooldownSec.R], ['dash', u.dashCharges > 0 ? 0 : u.cooldownSec.DASH], ['art', u.cooldownSec.ART], ['flare', u.cooldownSec.FLARE],
@@ -206,6 +215,10 @@ function onMatchState(state: MatchPublicState, mySlotId: number): void {
   prepView.render(state, mySlotId, getServerNowMs());
   standings.render(state, mySlotId);
   const out = me?.eliminated === true;
+  if (matchMode === 'TOURNAMENT' && !out) {
+    if (state.phase === 'PREP') coach.show('prep');
+    else if (state.phase === 'ROUND_RESULT') coach.show('flame');
+  }
   if (state.phase === 'PREP') setTxt('txt-status', out ? `👀 R${state.round} 정비 중 · 다음 전투를 기다려요` : `R${state.round} 정비`);
   else if (state.phase === 'ROUND_RESULT') setTxt('txt-status', `R${state.round} 결과`);
   else if (state.phase === 'ENDED' && out) setTxt('txt-status', `👑 ${winnerName(state)} 우승 · 대회 종료`);
@@ -236,6 +249,7 @@ function onMatchEvent(e: MatchEvent, mySlotId: number): void {
     case 'RING_START': {
       myRing = e.ring;
       myRingEnded = false;
+      coach.show('combat');
       document.body.classList.remove('spectating');
       // 이번 상대 빌드를 잠깐 (연습전은 빌드가 없어서 생략)
       const opp = e.ring.slots[0] === mySlotId ? e.ring.slots[1] : e.ring.slots[0];
@@ -299,6 +313,7 @@ function refreshSpectateBar(): void {
     if (pr?.winnerSlot !== undefined) mine.winnerSlot = pr.winnerSlot;
   }
   spectateBar.render(mine, t.spectateRings(), t.spectatingRingId ?? null);
+  coach.show('spectate');
 }
 
 // ---------------------------------------------------------------- 스탯 창 · 빌드 카드
@@ -412,6 +427,7 @@ function unmountMatch(): void {
   buildCard.hide();
   spectateBar.hide();
   quickChat.clear();
+  coach.clear();
   updateBarrierText(null);
   updateMyHp(null);
   myRing = null;
@@ -444,7 +460,9 @@ document.getElementById('mobile-attack')?.setAttribute('data-tip-combat-off', ''
 
 // 로비의 ⚙️ 옵션 버튼 (로비 화면은 다시 그려지므로 문서 전체에서 받는다)
 document.addEventListener('click', (e) => {
-  if (e.target instanceof Element && e.target.closest('[data-open-settings]')) settingsPanel.open();
+  if (!(e.target instanceof Element)) return;
+  if (e.target.closest('[data-open-settings]')) settingsPanel.open();
+  else if (e.target.closest('[data-open-guide]')) guide.open();
 });
 document.getElementById('btn-leave')?.addEventListener('click', () => {
   // 정산을 받고 관전 중(SPECTATOR)이면 확인 없이 나간다
@@ -467,10 +485,7 @@ const app = new LobbyAppController();
 void audioManager.preloadConfiguredAssets();
 app.boot(firebaseConfig, uiMount, { mountMatch, unmountMatch }).catch((err: unknown) => {
   console.error(err);
-  const box = document.createElement('div');
-  box.className = 'boot-error';
-  box.textContent = `시작하지 못했어요: ${err instanceof Error ? err.message : String(err)}`;
-  document.body.appendChild(box);
+  bootScreen.fail(err);
 });
 
 // 개발 중 확인용

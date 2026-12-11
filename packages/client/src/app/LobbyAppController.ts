@@ -14,7 +14,11 @@ import { IMatchTransport, MatchEvent } from '@augmentia/shared/protocol/transpor
 import { claimableRewardCount, LobbyView } from '../ui/LobbyView';
 import { MatchResultModal } from '../ui/MatchResultModal';
 import { describeError } from '../ui/errorText';
-import { ensureSignedIn, FirebaseConfigInput, initFirebase } from '../net/firebaseClient';
+import { ensureSignedIn, FirebaseConfigInput, initFirebase, waitServerOffset } from '../net/firebaseClient';
+import { firstServerStatus, watchConnection, watchNewVersion, watchServerStatus } from '../net/serverStatus';
+import { StatusUI } from '../ui/StatusUI';
+import { BootError, bootScreen, BootStep } from '../ui/BootScreen';
+import { guide } from '../ui/GuideView';
 import { LocalBotTransport } from '../net/LocalBotTransport';
 import { SocialService } from '../net/socialService';
 import { SocialDock } from '../ui/SocialDock';
@@ -45,6 +49,8 @@ export class LobbyAppController {
   private lobby!: LobbyView;
   private result!: MatchResultModal;
   private social: SocialService | null = null;
+  /** 점검 화면 · 공지 · 새 버전 · 연결 끊김 */
+  private readonly statusUi = new StatusUI();
   private shell!: AppShellHooks;
   private transport: LocalBotTransport | null = null;
   private offEvents: (() => void) | null = null;
@@ -89,25 +95,52 @@ export class LobbyAppController {
     });
     this.result = new MatchResultModal(mount, (doubled, stay) => this.claimResult(doubled, stay));
 
-    const services = initFirebase(config);
-    this.online = services.online;
-    this.uid = await ensureSignedIn();
-    // 로비 채팅 · 친구 (오프라인이면 패널에 '온라인 연결 필요'만 보임)
-    this.social = new SocialService(services.rtdb, this.uid, services.online);
-    new SocialDock(this.social);
-    this.profile = await this.repo.loadOrCreateProfile(this.uid);
-    // 시즌 넘김 · 과제 갱신 (실패해도 로비는 연다)
+    watchNewVersion(() => this.statusUi.showNewVersion());
+    let step: BootStep = 'status';
     try {
-      const season = await this.repo.rolloverSeasonIfNeeded(this.uid);
-      this.profile = season.profile;
-      this.profile = await this.repo.refreshQuests(this.uid);
+      const services = initFirebase(config);
+      this.online = services.online;
+      const rtdb = services.rtdb;
+      if (rtdb) {
+        // 점검 중이면 로그인 · 프로필을 건드리지 않고 점검 화면만 (점검이 끝나면 StatusUI가 새로고침)
+        bootScreen.step('status');
+        const [status] = await Promise.all([firstServerStatus(rtdb, 3000), waitServerOffset(2500)]);
+        this.statusUi.setStatus(status);
+        watchServerStatus(rtdb, (s) => this.statusUi.setStatus(s));
+        watchConnection(rtdb, (on) => this.statusUi.setConnected(on));
+        if (status.maintenance) {
+          bootScreen.done();
+          return;
+        }
+      }
+      step = 'auth';
+      bootScreen.step('auth');
+      this.uid = await ensureSignedIn();
+      // 로비 채팅 · 친구 (오프라인이면 패널에 '온라인 연결 필요'만 보임)
+      this.social = new SocialService(services.rtdb, this.uid, services.online);
+      new SocialDock(this.social);
+      step = 'profile';
+      bootScreen.step('profile');
+      this.profile = await this.repo.loadOrCreateProfile(this.uid);
+      // 시즌 넘김 · 과제 갱신 (실패해도 로비는 연다)
+      try {
+        const season = await this.repo.rolloverSeasonIfNeeded(this.uid);
+        this.profile = season.profile;
+        this.profile = await this.repo.refreshQuests(this.uid);
+      } catch (err) {
+        console.warn('[lobby] 시즌 · 과제 갱신 실패', err);
+      }
+      step = 'lobby';
+      this.lobby.show(this.profile);
     } catch (err) {
-      console.warn('[lobby] 시즌 · 과제 갱신 실패', err);
+      throw new BootError(step, err);
     }
-    this.lobby.show(this.profile);
+    bootScreen.done();
     void syncLeaderboard(this.profile);
     void this.social.start(this.profile.nickname);
     if (!this.online) this.lobby.setToast('오프라인 모드: 진행도는 이 브라우저에만 저장돼요.');
+    // 처음 온 사람에게 게임 흐름 안내 (점검 화면이 떠 있으면 다음 접속 때)
+    if (!this.statusUi.isMaintenance) guide.openIfFirst();
   }
 
   private apply(next: UserProfileDoc): void {
@@ -160,6 +193,7 @@ export class LobbyAppController {
     this.lobby.hide();
     document.body.classList.add('in-match');
     document.body.dataset.matchMode = mode;
+    this.statusUi.setInMatch(true);
     this.social?.setPresence('match');
     const jobs = new Map<number, JobId>();
     this.offEvents = t.onEvent((e) => this.onMatchEvent(e));
@@ -183,6 +217,7 @@ export class LobbyAppController {
     this.transport = null;
     this.shell.unmountMatch();
     document.body.classList.remove('in-match');
+    this.statusUi.setInMatch(false);
     this.social?.setPresence('lobby');
     delete document.body.dataset.matchMode;
   }

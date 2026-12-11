@@ -12,3 +12,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** 빌드할 때마다 바뀌는 ID (vite.config.ts). 배포된 version.json과 다르면 새 버전이 나온 것 */
+declare const __BUILD_ID__: string;

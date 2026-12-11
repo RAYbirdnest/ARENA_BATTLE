@@ -6,7 +6,7 @@
 
 **https://raybirdnest.github.io/ARENA_BATTLE/**
 
-설치 없이 PC · 모바일 브라우저에서 바로 할 수 있습니다. 처음 접속하면 익명 계정이 자동으로 만들어집니다.
+설치 없이 PC · 모바일 브라우저에서 바로 할 수 있습니다. 처음 접속하면 익명 계정이 자동으로 만들어지고, 게임 흐름을 알려 주는 가이드가 뜹니다 (로비 **❓ 가이드**로 다시 보기).
 
 > 익명 계정이라 브라우저 데이터(쿠키 · 사이트 데이터)를 지우면 진행도와 친구 목록이 사라집니다.
 
@@ -56,6 +56,8 @@ npm run build:client # 배포용 빌드
 
 - `main` 브랜치에 올리면 GitHub Actions가 빌드해서 GitHub Pages에 자동으로 올립니다. (문서 · `firebase/` 폴더만 바뀐 경우는 제외)
 - 빌드에 쓰는 Firebase 웹 설정은 저장소 Settings → Variables의 `VITE_FIREBASE_*` 값입니다.
+- 새 버전이 올라가면 접속 중인 사람에게 "새 버전이 나왔어요 [새로고침]"이 뜹니다.
+- 서버 점검 화면 · 로비 공지는 Firebase 콘솔에서 켜고 끕니다 ([`firebase/SETUP.md`](firebase/SETUP.md) 5단계).
 - 보안 규칙은 자동 배포되지 않습니다. 규칙을 바꾸면 직접 배포합니다.
 
   ```bash

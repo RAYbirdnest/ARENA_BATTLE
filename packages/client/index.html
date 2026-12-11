@@ -10,6 +10,15 @@
 <body class="input-pc">
   <div id="game-root"></div>
 
+  <!-- 처음 불러오는 화면 (BootScreen.ts가 단계 표시 · 실패 안내 후 치운다) -->
+  <div id="boot-screen">
+    <div class="boot-card">
+      <div class="boot-logo">Augmentia<span>.io</span></div>
+      <div class="boot-spinner"></div>
+      <p class="boot-text">불러오는 중…</p>
+    </div>
+  </div>
+
   <div id="hud-top">
     <span id="txt-status">로비 대기 중</span>
     <span id="txt-barrier" title="자기장이 줄어들기 시작하면 안개가 걷혀요"></span>

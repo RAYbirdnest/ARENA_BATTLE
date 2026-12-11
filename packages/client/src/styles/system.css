@@ -1,0 +1,475 @@
+/* =============================================================================
+   시스템 화면: 처음 불러오기 · 접속 실패 · 점검 · 공지 · 새 버전 · 연결 끊김 · 게임 가이드 · 도움말 팁
+   층: 로비 40 < 공지 줄 45 < 결과 창 50 < 소셜 60~70 < 연결 표시 80 < 가이드 90 < 점검 95 < 불러오기 100
+   ============================================================================= */
+
+/* ---------------------------------------------------------------- 불러오기 · 점검 공통 */
+#boot-screen,
+.sys-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at 50% 30%, #1f2438, var(--bg-deep) 70%);
+  color: var(--text-main);
+  text-align: center;
+}
+
+#boot-screen {
+  z-index: 100;
+  transition: opacity 0.35s;
+}
+
+#boot-screen.hide {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sys-screen {
+  z-index: 95;
+  display: none;
+}
+
+.sys-screen.open {
+  display: flex;
+}
+
+.boot-card,
+.sys-card {
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.sys-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 26px 22px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+
+.boot-logo {
+  font-size: clamp(28px, 7vw, 40px);
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.boot-logo span {
+  color: var(--accent-sky);
+}
+
+.boot-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.12);
+  border-top-color: var(--accent-sky);
+  animation: sys-spin 0.9s linear infinite;
+}
+
+@keyframes sys-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.boot-text {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.boot-fail-icon,
+.sys-icon {
+  font-size: 44px;
+  line-height: 1;
+}
+
+.boot-fail-title,
+.sys-card h2 {
+  font-size: 20px;
+}
+
+.boot-fail-hint,
+.sys-msg {
+  color: var(--text-sub);
+  font-size: 14px;
+  line-height: 1.55;
+  word-break: keep-all;
+  white-space: pre-line;
+}
+
+.boot-fail-detail {
+  color: var(--text-muted);
+  font-size: 11px;
+  word-break: break-all;
+  user-select: text;
+}
+
+.boot-retry {
+  min-width: 160px;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--accent-sky);
+  background: var(--accent-blue);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sys-eta {
+  color: var(--accent-gold);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.sys-foot {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* ---------------------------------------------------------------- 공지 · 새 버전 줄 (로비 위쪽) */
+#sys-bars {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+}
+
+body.in-match #sys-bars {
+  display: none;
+}
+
+/* 공지 줄만큼 로비를 내린다 (--sysbar-h는 StatusUI가 채움) */
+body #lobby-root {
+  padding-top: calc(max(12px, env(safe-area-inset-top)) + var(--sysbar-h, 0px));
+}
+
+.sys-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  padding-top: max(7px, env(safe-area-inset-top));
+  background: #1e3799;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.sys-bar + .sys-bar {
+  padding-top: 7px;
+}
+
+.sys-bar.warn {
+  background: #8a5a00;
+}
+
+.sys-bar.new {
+  background: #1f4030;
+}
+
+.sys-bar-text {
+  flex: 1;
+  min-width: 0;
+  word-break: keep-all;
+}
+
+.sys-bar.new span:nth-child(2) {
+  flex: 1;
+}
+
+.sys-bar-btn {
+  flex: none;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: transparent;
+  color: #fff;
+  border-radius: 6px;
+  padding: 3px 9px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.sys-bar-btn.strong {
+  background: var(--accent-green);
+  color: var(--bg-deep);
+  border-color: var(--accent-green);
+  font-weight: 700;
+}
+
+/* ---------------------------------------------------------------- 경기 중 점검 예고 · 연결 끊김 */
+#maint-match-banner,
+#conn-pill {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  max-width: calc(100vw - 24px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+#maint-match-banner {
+  top: max(56px, calc(env(safe-area-inset-top) + 46px));
+  z-index: 35;
+  background: rgba(138, 90, 0, 0.94);
+  color: #fff;
+}
+
+#maint-match-banner.show {
+  display: block;
+}
+
+body:not(.in-match) #maint-match-banner {
+  display: none;
+}
+
+#conn-pill {
+  bottom: max(84px, calc(env(safe-area-inset-bottom) + 72px));
+  z-index: 80;
+  background: rgba(74, 42, 42, 0.95);
+  color: #ffd6d6;
+  border: 1px solid var(--accent-red);
+}
+
+#conn-pill.show {
+  display: block;
+}
+
+#conn-pill.ok {
+  background: rgba(31, 64, 48, 0.95);
+  color: #c9f7d9;
+  border-color: var(--accent-green);
+}
+
+/* ---------------------------------------------------------------- 게임 가이드 */
+#guide-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 10, 16, 0.78);
+}
+
+#guide-overlay.open {
+  display: flex;
+}
+
+.guide-card {
+  width: min(460px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: var(--bg-card);
+  border: 2px solid var(--accent-sky);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+}
+
+.guide-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.guide-step {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.guide-skip {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+.guide-icon {
+  font-size: 44px;
+  text-align: center;
+  line-height: 1.1;
+}
+
+.guide-title {
+  text-align: center;
+  font-size: 18px;
+}
+
+.guide-lines {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+
+.guide-lines li {
+  background: var(--bg-sub);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.guide-lines b {
+  color: var(--accent-gold);
+}
+
+.guide-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.guide-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border-radius: 50%;
+  border: none;
+  background: var(--border-mid);
+  cursor: pointer;
+}
+
+.guide-dot.on {
+  background: var(--accent-sky);
+  width: 20px;
+  border-radius: 4px;
+}
+
+.guide-nav {
+  display: flex;
+  gap: 8px;
+}
+
+.guide-btn {
+  flex: 1;
+  min-height: 42px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-mid);
+  background: var(--bg-control);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.guide-btn.primary {
+  background: var(--accent-blue);
+  border-color: var(--accent-sky);
+}
+
+.guide-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ---------------------------------------------------------------- 첫 경기 도움말 팁 */
+#coach-tip {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  top: max(118px, calc(env(safe-area-inset-top) + 106px));
+  z-index: 36;
+  width: min(310px, calc(100vw - 24px));
+  background: rgba(20, 24, 40, 0.96);
+  border: 1px solid var(--accent-gold);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  color: var(--text-main);
+  font-size: 13px;
+  line-height: 1.5;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  opacity: 0;
+  transform: translateX(16px);
+  pointer-events: none;
+  transition:
+    opacity 0.25s,
+    transform 0.25s;
+}
+
+#coach-tip.show {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+body:not(.in-match) #coach-tip {
+  display: none;
+}
+
+.coach-title {
+  color: var(--accent-gold);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.coach-body {
+  word-break: keep-all;
+}
+
+.coach-body b {
+  color: #fff;
+}
+
+.coach-ok {
+  align-self: flex-end;
+  background: var(--accent-gold);
+  color: var(--bg-deep);
+  border: none;
+  border-radius: 6px;
+  padding: 4px 12px;
+  font-weight: 700;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+/* ---------------------------------------------------------------- 옵션 창의 도움말 버튼 */
+.set-help {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.set-help-btn {
+  flex: 1;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-mid);
+  background: var(--bg-control);
+  color: #fff;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.set-help-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
