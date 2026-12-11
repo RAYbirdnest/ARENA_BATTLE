@@ -2,9 +2,9 @@ export const SIM = {
   TICK_RATE: 20,
   FIXED_DT: 1 / 20,          // 0.05s
   RTDB_SEND_HZ: 12,          // Phase 1 Firebase 경량 전송 주기
-  ARENA_RADIUS_PX: 470,      // 360 → 470: 피하고 거리를 잴 공간을 넓힘 (지형 배치는 arenas.ts가 비례 확대)
+  ARENA_RADIUS_PX: 580,      // 360 → 470 → 580: 숨고 돌아 들어갈 공간을 넓힘 (지형 배치는 arenas.ts가 비례 확대, 시야 거리는 그대로)
   UNIT_RADIUS_PX: 13,
-  SPAWN_OFFSET_X: 285,
+  SPAWN_OFFSET_X: 350,
 } as const;
 
 export const MATCH_RULES = {

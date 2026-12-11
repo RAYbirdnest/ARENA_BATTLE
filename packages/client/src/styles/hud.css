@@ -259,3 +259,47 @@ body:not(.in-match) #mobile-attack-wrap,
 body:not(.input-touch) #mobile-attack-wrap {
   display: none;
 }
+
+/* ---------------------------------------------------------------- 좁은 화면(세로 폰): 스킬 버튼을 공격 스틱 위로
+   가로 폭이 좁으면 공격 스틱 왼쪽에 놓인 스킬 버튼(3칸)이 이동 조이스틱과 겹친다 → 오른쪽 아래에 세로로 쌓는다 */
+@media (max-width: 640px) {
+  #mobile-joy-zone {
+    left: max(12px, env(safe-area-inset-left));
+    bottom: max(14px, env(safe-area-inset-bottom));
+    width: 128px;
+    height: 128px;
+  }
+  #mobile-attack-wrap {
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
+    gap: 8px;
+  }
+  #mobile-attack {
+    width: 80px;
+    height: 80px;
+  }
+  #mobile-attack-knob {
+    width: 50px;
+    height: 50px;
+  }
+  .m-autofire {
+    width: 44px;
+    height: 44px;
+  }
+  /* 공격 스틱(80) + 자동 사격(44) + 간격 위에 3칸 × 2줄 */
+  #mobile-buttons {
+    right: max(12px, env(safe-area-inset-right));
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 80px + 8px + 44px + 10px);
+    grid-template-columns: repeat(3, 50px);
+    gap: 8px;
+  }
+  /* 근접 직업은 자동 사격 버튼이 없어서 그만큼 내린다 */
+  body.job-melee #mobile-buttons {
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 80px + 10px);
+  }
+  #mobile-buttons .m-btn {
+    width: 50px;
+    height: 50px;
+    font-size: 12px;
+  }
+}

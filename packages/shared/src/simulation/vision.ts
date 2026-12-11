@@ -25,8 +25,13 @@ export const VISION_RULES = {
   CONE_HALF_ANGLE_RAD: (45 * Math.PI) / 180,
   /** 석주 가장자리 너머가 살짝 보이도록 석주 반지름을 줄여서 판정 */
   PILLAR_SHRINK_PX: 3,
-  /** 평타 · 스킬을 쓰면 상대에게 드러나는 시간 */
-  ATTACK_REVEAL_SEC: 1.2,
+  /** 평타 · 스킬을 쓰면 상대에게 드러나는 시간 (1.2 → 0.6: 쏘고 나서 금방 다시 숨는다) */
+  ATTACK_REVEAL_SEC: 0.6,
+  /**
+   * 유닛이 보이려면 몸 중심이 시야 경계에서 이만큼 안까지 들어와야 한다.
+   * 예전에는 몸 가장자리(반지름 13)만 닿아도 보여서 안개 속 상대가 먼저 드러났다 → 거의 중심 기준으로 좁힘
+   */
+  UNIT_PAD_PX: 4,
 } as const;
 
 export interface VisionProfile {
@@ -37,7 +42,7 @@ export interface VisionProfile {
 }
 
 export const VISION_PROFILES: Record<'MELEE' | 'RANGED', VisionProfile> = {
-  // 결계 반지름 470 기준. 전체적으로 좁혀서 시야 싸움이 생기게 (근접은 주변, 원거리는 멀리)
+  // 결계 반지름 470 때 정한 값을 580에서도 그대로 써서 상대적으로 더 좁다 (근접은 주변, 원거리는 멀리)
   MELEE: { nearPx: 140, coneRangePx: 360 },
   RANGED: { nearPx: 100, coneRangePx: 430 },
 };
@@ -126,11 +131,12 @@ export interface SeenTarget {
 
 /** 유닛이 보이는가: 조명탄 → 은신 → 공격으로 드러남 → 수풀 → 시야 범위 · 석주 */
 export function canSeeUnit(arena: ArenaDef, v: Viewer, t: SeenTarget, unitRadius: number = SIM.UNIT_RADIUS_PX, zones: readonly RevealZone[] = []): boolean {
-  if (inRevealZone(zones, t.x, t.y, unitRadius)) return true;
+  const pad = Math.min(unitRadius, VISION_RULES.UNIT_PAD_PX);
+  if (inRevealZone(zones, t.x, t.y, pad)) return true;
   if (t.stealthed) return false;
   if (t.revealed) return true;
   if (hiddenByBush(arena, v.x, v.y, t.x, t.y)) return false;
-  return canSeePoint(arena, v, t.x, t.y, unitRadius);
+  return canSeePoint(arena, v, t.x, t.y, pad);
 }
 
 // ---------------------------------------------------------------- 시뮬레이션용

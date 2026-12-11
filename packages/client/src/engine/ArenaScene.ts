@@ -696,11 +696,11 @@ export class ArenaScene extends Phaser.Scene {
     for (const z of this.myRevealZones()) g.fillCircle(z.x, z.y, z.radiusPx);
     rt.setVisible(true);
     rt.clear();
-    rt.fill(0x05060a, 0.72);
+    rt.fill(0x05060a, 0.86); // 안 보이는 곳은 확실히 어둡게 (0.72 → 0.86)
     rt.erase(g, this.fogHalf, this.fogHalf);
   }
 
-  /** 안개 속으로 사라진 적: 마지막으로 본 곳에 2.5초 동안 흐린 표시 */
+  /** 안개 속으로 사라진 적: 마지막으로 본 곳에 1.5초 동안 흐린 표시 */
   private drawLastSeen(time: number): void {
     const oppSlot = this.opponentSlot();
     if (oppSlot === null || this.spectating) return;
@@ -712,8 +712,8 @@ export class ArenaScene extends Phaser.Scene {
     const ls = this.lastSeenEnemy;
     if (!ls || !this.fogOn) return;
     const age = time - ls.at;
-    if (age > 2500) return;
-    const a = 0.55 * (1 - age / 2500);
+    if (age > 1500) return;
+    const a = 0.5 * (1 - age / 1500);
     const g = this.uiG;
     g.lineStyle(2, ENEMY_COLOR, a);
     for (let i = 0; i < 12; i += 2) {

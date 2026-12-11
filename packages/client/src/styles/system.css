@@ -1,5 +1,5 @@
 /* =============================================================================
-   시스템 화면: 처음 불러오기 · 접속 실패 · 점검 · 공지 · 새 버전 · 연결 끊김 · 게임 가이드 · 도움말 팁
+   시스템 화면: 처음 불러오기 · 접속 실패 · 점검 · 공지 · 새 버전 · 연결 끊김 · 게임 가이드
    층: 로비 40 < 공지 줄 45 < 결과 창 50 < 소셜 60~70 < 연결 표시 80 < 가이드 90 < 점검 95 < 불러오기 100
    ============================================================================= */
 
@@ -386,68 +386,6 @@ body:not(.in-match) #maint-match-banner {
 .guide-btn:disabled {
   opacity: 0.4;
   cursor: default;
-}
-
-/* ---------------------------------------------------------------- 첫 경기 도움말 팁 */
-#coach-tip {
-  position: fixed;
-  right: max(12px, env(safe-area-inset-right));
-  top: max(118px, calc(env(safe-area-inset-top) + 106px));
-  z-index: 36;
-  width: min(310px, calc(100vw - 24px));
-  background: rgba(20, 24, 40, 0.96);
-  border: 1px solid var(--accent-gold);
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-  color: var(--text-main);
-  font-size: 13px;
-  line-height: 1.5;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  opacity: 0;
-  transform: translateX(16px);
-  pointer-events: none;
-  transition:
-    opacity 0.25s,
-    transform 0.25s;
-}
-
-#coach-tip.show {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-}
-
-body:not(.in-match) #coach-tip {
-  display: none;
-}
-
-.coach-title {
-  color: var(--accent-gold);
-  font-weight: 700;
-  font-size: 14px;
-}
-
-.coach-body {
-  word-break: keep-all;
-}
-
-.coach-body b {
-  color: #fff;
-}
-
-.coach-ok {
-  align-self: flex-end;
-  background: var(--accent-gold);
-  color: var(--bg-deep);
-  border: none;
-  border-radius: 6px;
-  padding: 4px 12px;
-  font-weight: 700;
-  cursor: pointer;
-  font-size: 12px;
 }
 
 /* ---------------------------------------------------------------- 옵션 창의 도움말 버튼 */

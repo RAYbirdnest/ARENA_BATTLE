@@ -26,8 +26,6 @@ export interface GameSettings {
   showChat: boolean;
   /** 채팅 욕설 가리기 */
   chatFilter: boolean;
-  /** 첫 경기 상황별 도움말 팁 */
-  showCoachTips: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -43,7 +41,6 @@ export const DEFAULT_SETTINGS: GameSettings = {
   joystickSensitivity: 1,
   showChat: true,
   chatFilter: true,
-  showCoachTips: true,
 };
 
 const KEY = 'augmentia.settings.v1';
