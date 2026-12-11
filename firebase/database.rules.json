@@ -1,94 +1,159 @@
 {
   // ===========================================================================
-  // Augmentia.io — Realtime Database 보안 규칙 (Firebase 단계 초안)
+  // Augmentia.io — Realtime Database 보안 규칙 (로비 채팅 · 친구 · 접속 상태)
   //
-  // [주의] FirebaseMatchmaking.ts / FirebaseMatchTransport.ts를 아직 보지 못해서
-  //        아래 데이터 구조는 가이드 문서를 바탕으로 "가정"한 것이다.
-  //        실제 코드의 경로 · 필드 이름과 다르면 이 파일을 코드에 맞춰 고쳐야 한다.
+  // 클라이언트: packages/client/src/net/socialService.ts
+  // 공용 값:   packages/shared/src/domain/social.ts (글자 수 120 · 도배 간격 1.5초 · 코드 6자)
+  // 테스트:    firebase/tests/rtdb.rules.test.mjs (CI에서 에뮬레이터로 실행)
   //
-  // 가정한 구조
-  //   queues/solo8/{region}/open        매칭 대기 방 (트랜잭션으로 입장)
-  //   matches/{matchId}/
-  //     host        { uid, epoch }       현재 호스트, 호스트 이전 시 epoch +1
-  //     members/{uid}: true              참가자 목록 (읽기 권한 판정용)
-  //     slots/{slotId}/uid               슬롯 → uid (명령 쓰기 권한 판정용, 봇 슬롯은 uid 없음)
-  //     state                            MatchDirector 공개 상태 (호스트만 기록)
-  //     commands/{slotId}                각 플레이어 명령 (본인 슬롯만, 호스트는 처리 후 비우기 가능)
-  //     presence/{uid}                   접속 표시 (본인만)
-  //   rings/{matchId}/{round}/{ringId}/
-  //     master                           링 마스터 uid (매치 호스트가 지정)
-  //     snap                             CompactRingSnapshot (링 마스터만 기록)
-  //     inputs/{uid}                     2P 입력 (본인만)
+  // 구조
+  //   friendCodes/{code}            → uid (코드 하나에 한 사람, 먼저 가진 사람 것)
+  //   cards/{uid}                   { name, code }  다른 사람에게 보이는 이름표
+  //   presence/{uid}                { state: lobby|match, at }  접속 표시 (끊기면 지워짐)
+  //   social/{uid}/friends/{other}  { since }  친구 (신청을 받은 쪽이 수락할 때 양쪽에 씀)
+  //   social/{uid}/requests/{from}  { at }     받은 친구 신청
+  //   social/{uid}/blocked/{other}  { name, at }
+  //   social/{uid}/inbox/{from}     { at }     1:1 새 메시지 알림
+  //   social/{uid}/lastChatAt       마지막 채팅 시각 (도배 방지: 채팅과 함께 써야 함)
+  //   chat/global/{msgId}           { uid, name, code, text, at }  전체 채팅
+  //   dm/{uidA_uidB}/{msgId}        { from, to, text, at }         친구 1:1 (uid 정렬)
+  //   reports/{id}                  신고 (쓰기만, 읽기는 콘솔에서)
+  //   bans/{uid}                    이용 정지 (콘솔에서 true로 넣으면 채팅 · 신청 불가)
   //
-  // 여기서 명시적으로 허용하지 않은 경로는 모두 읽기 · 쓰기 거부된다.
+  // 온라인 매치(매칭 · 링 스냅샷) 경로는 매칭을 만들 때 여기에 추가한다. 그 전까지는 모두 거부.
   // ===========================================================================
   "rules": {
     ".read": false,
     ".write": false,
 
-    "queues": {
-      "solo8": {
-        "$region": {
-          "open": {
-            // [TODO] 방 내부 구조를 확인한 뒤 인원 수(최대 8) · 슬롯 uid 본인 여부 검증 추가
-            ".read": "auth != null && ($region === 'asia' || $region === 'na' || $region === 'eu')",
-            ".write": "auth != null && ($region === 'asia' || $region === 'na' || $region === 'eu')"
+    "friendCodes": {
+      "$code": {
+        ".read": "auth != null",
+        // 아직 코드가 없는 사람만, 비어 있는 코드를 자기 uid로
+        ".write": "auth != null && !data.exists() && newData.val() === auth.uid && $code.matches(/^[2-9A-HJ-NP-Z]{6}$/) && !root.child('cards').child(auth.uid).child('code').exists()"
+      }
+    },
+
+    "cards": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid && newData.exists()",
+        // 코드는 내 것이어야 하고 한 번 정하면 바꿀 수 없다
+        ".validate": "newData.hasChildren(['name', 'code']) && newData.parent().parent().child('friendCodes').child(newData.child('code').val()).val() === $uid && (!data.child('code').exists() || data.child('code').val() === newData.child('code').val())",
+        "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24" },
+        "code": { ".validate": "newData.isString()" },
+        "$other": { ".validate": false }
+      }
+    },
+
+    "presence": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid",
+        "state": { ".validate": "newData.val() === 'lobby' || newData.val() === 'match'" },
+        "at": { ".validate": "newData.val() === now" },
+        "$other": { ".validate": false }
+      }
+    },
+
+    "social": {
+      "$uid": {
+        "friends": {
+          ".read": "auth != null && auth.uid === $uid",
+          "$other": {
+            // 지우기: 둘 중 누구나 (친구 삭제 · 차단). 만들기: 받은 신청이 있을 때 받은 사람이 양쪽에
+            ".write": "auth != null && ((!newData.exists() && (auth.uid === $uid || auth.uid === $other)) || (newData.exists() && !data.exists() && ((auth.uid === $uid && root.child('social').child($uid).child('requests').child($other).exists()) || (auth.uid === $other && root.child('social').child($other).child('requests').child($uid).exists()))))",
+            "since": { ".validate": "newData.val() === now" },
+            "$x": { ".validate": false }
           }
+        },
+        "requests": {
+          ".read": "auth != null && auth.uid === $uid",
+          "$from": {
+            // 지우기: 받은 사람(수락 · 거절) 또는 보낸 사람(취소). 보내기: 차단 · 이미 친구 · 이용 정지면 불가
+            ".write": "auth != null && ((!newData.exists() && (auth.uid === $uid || auth.uid === $from)) || (newData.exists() && auth.uid === $from && $from !== $uid && !root.child('social').child($uid).child('blocked').child($from).exists() && !root.child('social').child($uid).child('friends').child($from).exists() && !root.child('bans').child($from).exists()))",
+            ".validate": "newData.hasChildren(['at'])",
+            "at": { ".validate": "newData.val() === now" },
+            "$x": { ".validate": false }
+          }
+        },
+        "blocked": {
+          ".read": "auth != null && auth.uid === $uid",
+          "$other": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.hasChildren(['name', 'at'])",
+            "name": { ".validate": "newData.isString() && newData.val().length <= 24" },
+            "at": { ".validate": "newData.val() === now" },
+            "$x": { ".validate": false }
+          }
+        },
+        "inbox": {
+          ".read": "auth != null && auth.uid === $uid",
+          "$from": {
+            ".write": "auth != null && ((!newData.exists() && auth.uid === $uid) || (newData.exists() && auth.uid === $from && root.child('social').child($uid).child('friends').child($from).exists()))",
+            "at": { ".validate": "newData.val() === now" },
+            "$x": { ".validate": false }
+          }
+        },
+        "lastChatAt": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.val() === now"
+        },
+        "$x": { ".validate": false }
+      }
+    },
+
+    "chat": {
+      "global": {
+        ".read": "auth != null",
+        "$msg": {
+          // 새 글만 (고치기 불가). 하루 지난 글은 누구나 지울 수 있다 (정리)
+          ".write": "auth != null && ((!data.exists() && newData.exists() && !root.child('bans').child(auth.uid).exists()) || (data.exists() && !newData.exists() && data.child('at').val() < now - 86400000))",
+          // 이름 · 코드는 내 이름표와 같아야 하고(사칭 방지), 1.5초 간격 (lastChatAt을 같이 써야 함)
+          ".validate": "newData.hasChildren(['uid', 'name', 'code', 'text', 'at']) && newData.child('name').val() === root.child('cards').child(auth.uid).child('name').val() && newData.child('code').val() === root.child('cards').child(auth.uid).child('code').val() && newData.parent().parent().parent().child('social').child(auth.uid).child('lastChatAt').val() === now && (!root.child('social').child(auth.uid).child('lastChatAt').exists() || root.child('social').child(auth.uid).child('lastChatAt').val() <= now - 1500)",
+          "uid": { ".validate": "newData.val() === auth.uid" },
+          "name": { ".validate": "newData.isString()" },
+          "code": { ".validate": "newData.isString()" },
+          "text": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120" },
+          "at": { ".validate": "newData.val() === now" },
+          "$x": { ".validate": false }
         }
       }
     },
 
-    "matches": {
-      "$matchId": {
-        ".read": "auth != null && data.child('members').child(auth.uid).exists()",
-
-        // 방 생성: 아직 없는 matchId를, 자신을 호스트이자 멤버로 넣어서만 만들 수 있다.
-        // 생성 이후에는 이 규칙이 적용되지 않으므로 members / slots는 바꿀 수 없다.
-        ".write": "auth != null && !data.exists() && newData.child('host').child('uid').val() === auth.uid && newData.child('host').child('epoch').val() === 0 && newData.child('members').child(auth.uid).exists()",
-
-        "host": {
-          // 호스트 이전: 멤버가 epoch를 정확히 +1 하면서 자신을 호스트로 올릴 수 있다.
-          // 기존 호스트의 presence가 사라졌을 때만 가능하다.
-          ".write": "auth != null && data.exists() && root.child('matches').child($matchId).child('members').child(auth.uid).exists() && newData.child('uid').val() === auth.uid && newData.child('epoch').val() === data.child('epoch').val() + 1 && !root.child('matches').child($matchId).child('presence').child(data.child('uid').val()).exists()",
-          ".validate": "newData.hasChildren(['uid', 'epoch']) && newData.child('epoch').isNumber()"
-        },
-
-        "state": {
-          ".write": "auth != null && root.child('matches').child($matchId).child('host').child('uid').val() === auth.uid"
-        },
-
-        "commands": {
-          "$slotId": {
-            ".write": "auth != null && (root.child('matches').child($matchId).child('slots').child($slotId).child('uid').val() === auth.uid || root.child('matches').child($matchId).child('host').child('uid').val() === auth.uid)"
-          }
-        },
-
-        "presence": {
-          "$uid": {
-            ".write": "auth != null && auth.uid === $uid && root.child('matches').child($matchId).child('members').child(auth.uid).exists()"
-          }
+    "dm": {
+      "$pair": {
+        ".read": "auth != null && ($pair.beginsWith(auth.uid + '_') || $pair.endsWith('_' + auth.uid))",
+        "$msg": {
+          ".write": "auth != null && !data.exists() && newData.exists() && !root.child('bans').child(auth.uid).exists()",
+          // 받는 사람의 친구 목록에 내가 있어야 함 + 방 키가 두 사람 + 1.5초 간격
+          ".validate": "newData.hasChildren(['from', 'to', 'text', 'at']) && ($pair === auth.uid + '_' + newData.child('to').val() || $pair === newData.child('to').val() + '_' + auth.uid) && root.child('social').child(newData.child('to').val()).child('friends').child(auth.uid).exists() && newData.parent().parent().parent().child('social').child(auth.uid).child('lastChatAt').val() === now && (!root.child('social').child(auth.uid).child('lastChatAt').exists() || root.child('social').child(auth.uid).child('lastChatAt').val() <= now - 1500)",
+          "from": { ".validate": "newData.val() === auth.uid" },
+          "to": { ".validate": "newData.isString() && newData.val() !== auth.uid" },
+          "text": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120" },
+          "at": { ".validate": "newData.val() === now" },
+          "$x": { ".validate": false }
         }
       }
     },
 
-    "rings": {
-      "$matchId": {
-        ".read": "auth != null && root.child('matches').child($matchId).child('members').child(auth.uid).exists()",
-        "$round": {
-          "$ringId": {
-            "master": {
-              ".write": "auth != null && root.child('matches').child($matchId).child('host').child('uid').val() === auth.uid"
-            },
-            "snap": {
-              ".write": "auth != null && data.parent().child('master').val() === auth.uid"
-            },
-            "inputs": {
-              "$uid": {
-                ".write": "auth != null && auth.uid === $uid && root.child('matches').child($matchId).child('members').child(auth.uid).exists()"
-              }
-            }
-          }
-        }
+    "reports": {
+      "$id": {
+        ".write": "auth != null && !data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['reporter', 'target', 'reason', 'at'])",
+        "reporter": { ".validate": "newData.val() === auth.uid" },
+        "target": { ".validate": "newData.isString() && newData.val().length <= 128" },
+        "reason": { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "text": { ".validate": "newData.isString() && newData.val().length <= 200" },
+        "at": { ".validate": "newData.val() === now" },
+        "$x": { ".validate": false }
+      }
+    },
+
+    "bans": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid"
       }
     }
   }

@@ -1,4 +1,4 @@
-name: Firestore 규칙 테스트
+name: Firebase 규칙 테스트
 
 on:
   push:
@@ -29,5 +29,7 @@ jobs:
       - name: 테스트 도구 설치
         working-directory: firebase/tests
         run: npm install
-      - name: 에뮬레이터에서 규칙 테스트 실행
+      - name: 에뮬레이터에서 Firestore 규칙 테스트 실행
         run: firebase emulators:exec --only firestore --project demo-augmentia "npm --prefix firebase/tests test"
+      - name: 에뮬레이터에서 Realtime Database 규칙 테스트 실행 (채팅 · 친구)
+        run: firebase emulators:exec --only database --project demo-augmentia "npm --prefix firebase/tests run test:rtdb"

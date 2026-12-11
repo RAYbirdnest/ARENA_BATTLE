@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node rules.test.mjs"
+    "test": "node rules.test.mjs",
+    "test:rtdb": "node rtdb.rules.test.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",
