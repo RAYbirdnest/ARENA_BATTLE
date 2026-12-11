@@ -6,7 +6,9 @@
 //         옵션에서 '누르면 바로'를 고르면 누르는 즉시 마우스 쪽으로 시전
 // 모바일: 왼쪽 조이스틱 이동. 스킬 버튼을 끌면 방향 · 거리를 정해 범위를 보며 조준하고 떼면 시전,
 //         끌지 않고 톡 누르면 캐릭터가 바라보는(이동하는) 방향으로 시전, 위쪽 ✕로 끌어다 놓으면 취소
-// 스킬은 캐릭터를 자동으로 노리지 않는다 (직접 조준).
+// 평타: PC는 마우스 왼쪽 버튼을 누르고 있으면 마우스 쪽으로, 모바일은 공격 스틱을 누른 채 돌려서 방향을 정한다.
+//       원거리 직업은 자동 사격(T · 🎯 버튼)을 켜면 마지막으로 조준한 방향(PC는 마우스 쪽)으로 계속 쏜다.
+// 스킬 · 평타 모두 캐릭터를 자동으로 노리지 않는다 (직접 조준).
 //
 // 월드 좌표 변환 · 내 위치 · 적 위치는 ArenaScene이 setWorldBridge로 알려 준다.
 // =============================================================================
@@ -18,12 +20,14 @@ import { JobId } from '@augmentia/shared/data/constants';
 import { ArcaneArtId } from '@augmentia/shared/data/arcaneArts';
 import { AimSlot, Indicator, indicatorFor, indicatorReach } from '../engine/skillIndicators';
 import { settings } from '../settings';
+import { isMeleeJob } from '@augmentia/shared/data/flare';
 
 const isAimSlot = (v: string | undefined): v is AimSlot => v === 'Q' || v === 'E' || v === 'R' || v === 'ART' || v === 'FLARE';
 /** 모바일: 이만큼(px) 안에서 떼면 톡 누른 것(자동 조준) */
 const TOUCH_DEAD_PX = 16;
-/** 모바일: 이만큼 끌면 사거리 끝 */
+/** 모바일: 이만큼 끌면 사거리 끝 (옵션의 스킬 조준 감도로 나눔) */
 const TOUCH_FULL_DRAG_PX = 100;
+const fullDragPx = () => TOUCH_FULL_DRAG_PX / Math.max(0.3, settings.get().aimSensitivity);
 
 type Aiming =
   | { slot: AimSlot; source: 'key'; code: string }
@@ -71,6 +75,16 @@ export class InputController {
   private artId: ArcaneArtId = 'blink';
   private cancelEl: HTMLDivElement;
   private cleanups: (() => void)[] = [];
+  /** PC: 마우스 왼쪽 버튼을 누르고 있음 (평타) */
+  private mouseAttack = false;
+  /** 모바일 공격 스틱 */
+  private attackStick: { pointerId: number; ox: number; oy: number; dx: number; dy: number } | null = null;
+  /** 마지막으로 평타를 조준한 방향 (자동 사격에 사용) */
+  private lastAttackDir = { x: 1, y: 0 };
+  /** 원거리 자동 사격 */
+  private autoFire = false;
+  /** 자동 사격이 켜지고 꺼질 때 (HUD 버튼 표시용) */
+  onAutoFireChange: ((on: boolean) => void) | null = null;
 
   constructor(private readonly transport: IMatchTransport) {
     this.cancelEl = (document.getElementById('aim-cancel') as HTMLDivElement | null) ?? (() => {
@@ -81,6 +95,7 @@ export class InputController {
       return el;
     })();
     this.bindKeyboard();
+    this.bindAttackStick();
     this.bindPointer();
     this.bindTouchControls();
     this.sendTimer = window.setInterval(() => this.flush(), 1000 / SIM.TICK_RATE);
@@ -94,6 +109,28 @@ export class InputController {
   setLoadout(jobId: JobId, artId: ArcaneArtId): void {
     this.jobId = jobId;
     this.artId = artId;
+    if (isMeleeJob(jobId) && this.autoFire) this.setAutoFire(false);
+  }
+
+  /** 원거리 직업만: 자동 사격 켜기/끄기 */
+  toggleAutoFire(): void {
+    if (!isMeleeJob(this.jobId)) this.setAutoFire(!this.autoFire);
+  }
+
+  private setAutoFire(on: boolean): void {
+    this.autoFire = on;
+    this.onAutoFireChange?.(on);
+  }
+
+  get autoFireOn(): boolean {
+    return this.autoFire;
+  }
+
+  /** 지금 평타를 누르고(또는 자동 사격 중) 있으면 그 방향 — 화면에 사거리 선을 그릴 때 */
+  attackPreview(): { dirRad: number } | null {
+    if (!this.enabled) return null;
+    const a = this.attackState();
+    return a.attack ? { dirRad: Math.atan2(a.dir.y, a.dir.x) } : null;
   }
 
   /** 지금 조준 중인 스킬의 범위 미리보기 (없으면 null) */
@@ -161,6 +198,8 @@ export class InputController {
         e.preventDefault();
       } else if (e.code === 'Escape') {
         this.cancelAim();
+      } else if (e.code === 'KeyT') {
+        this.toggleAutoFire();
       }
     });
     this.on(window, 'keyup', (e) => {
@@ -174,6 +213,7 @@ export class InputController {
     this.on(window, 'blur', () => {
       this.held.clear();
       this.cancelAim();
+      this.mouseAttack = false;
     });
     // 우클릭: 조준 취소
     this.on(window, 'contextmenu', (e) => {
@@ -192,6 +232,10 @@ export class InputController {
       document.body.classList.toggle('input-touch', e.pointerType === 'touch');
       document.body.classList.toggle('input-pc', e.pointerType !== 'touch');
       if (e.pointerType === 'mouse' && e.button === 2 && this.aiming) this.cancelAim();
+      if (e.pointerType === 'mouse' && e.button === 0 && e.target instanceof HTMLCanvasElement && this.enabled) this.mouseAttack = true;
+    });
+    this.on(window, 'pointerup', (e) => {
+      if (e.pointerType === 'mouse' && e.button === 0) this.mouseAttack = false;
     });
   }
 
@@ -204,12 +248,15 @@ export class InputController {
         const rect = zone.getBoundingClientRect();
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
-        const max = rect.width / 2 - 20;
+        const max = (rect.width / 2 - 20) / Math.max(0.3, settings.get().joystickSensitivity);
         let dx = e.clientX - cx;
         let dy = e.clientY - cy;
         const len = Math.hypot(dx, dy);
         if (len > max) { dx = (dx / len) * max; dy = (dy / len) * max; }
-        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+        // 감도를 높이면 조금만 밀어도 최고 속도 — 손잡이는 바깥 원까지만 그린다
+        const knobMax = rect.width / 2 - 20;
+        const kk = Math.min(1, knobMax / Math.max(1, Math.hypot(dx, dy)));
+        knob.style.transform = `translate(${dx * kk}px, ${dy * kk}px)`;
         const dead = 0.18;
         const nx = dx / max;
         const ny = dy / max;
@@ -282,6 +329,73 @@ export class InputController {
     });
   }
 
+  /** 모바일 공격 스틱: 누른 채 돌리면 그 방향으로 평타 (끌지 않으면 바라보는 방향) */
+  private bindAttackStick(): void {
+    const stick = document.getElementById('mobile-attack');
+    const knob = document.getElementById('mobile-attack-knob');
+    if (!stick) return;
+    this.on(stick, 'pointerdown', (e) => {
+      e.preventDefault();
+      if (!this.enabled) return;
+      const r = stick.getBoundingClientRect();
+      this.attackStick = { pointerId: e.pointerId, ox: r.left + r.width / 2, oy: r.top + r.height / 2, dx: 0, dy: 0 };
+      try {
+        stick.setPointerCapture(e.pointerId);
+      } catch {
+        /* 캡처를 못 하면 버튼 밖으로 끌 때 놓칠 수 있다 */
+      }
+    });
+    this.on(stick, 'pointermove', (e) => {
+      const a = this.attackStick;
+      if (!a || a.pointerId !== e.pointerId) return;
+      a.dx = e.clientX - a.ox;
+      a.dy = e.clientY - a.oy;
+      const len = Math.hypot(a.dx, a.dy);
+      const lim = 30;
+      if (knob) knob.style.transform = len > 0 ? `translate(${(a.dx / len) * Math.min(len, lim)}px, ${(a.dy / len) * Math.min(len, lim)}px)` : '';
+      e.preventDefault();
+    });
+    const end = (e: PointerEvent) => {
+      if (this.attackStick?.pointerId !== e.pointerId) return;
+      this.attackStick = null;
+      if (knob) knob.style.transform = '';
+    };
+    this.on(stick, 'pointerup', end);
+    this.on(stick, 'pointercancel', end);
+  }
+
+  /** 이번 틱 평타: 누르고 있는가 · 방향 */
+  private attackState(): { attack: boolean; dir: { x: number; y: number } } {
+    const me = this.bridge?.myPosition() ?? null;
+    const st = this.attackStick;
+    if (st) {
+      const len = Math.hypot(st.dx, st.dy);
+      const dead = TOUCH_DEAD_PX / Math.max(0.3, settings.get().aimSensitivity);
+      if (len >= dead) this.lastAttackDir = { x: st.dx / len, y: st.dy / len };
+      else if (!this.autoFire) this.lastAttackDir = { ...this.lastMoveDir };
+      return { attack: true, dir: this.lastAttackDir };
+    }
+    const mouseDir = (): { x: number; y: number } | null => {
+      if (!this.pointer || !this.bridge || !me) return null;
+      const w = this.bridge.clientToWorld(this.pointer.clientX, this.pointer.clientY);
+      if (!w) return null;
+      const len = Math.hypot(w.x - me.x, w.y - me.y);
+      return len > 1 ? { x: (w.x - me.x) / len, y: (w.y - me.y) / len } : null;
+    };
+    if (this.mouseAttack) {
+      const d = mouseDir();
+      if (d) this.lastAttackDir = d;
+      return { attack: true, dir: this.lastAttackDir };
+    }
+    if (this.autoFire && !isMeleeJob(this.jobId)) {
+      // PC는 마우스가 곧 조준이라 마우스 쪽, 모바일은 마지막으로 조준한 방향
+      const d = mouseDir();
+      if (d) this.lastAttackDir = d;
+      return { attack: true, dir: this.lastAttackDir };
+    }
+    return { attack: false, dir: this.lastAttackDir };
+  }
+
   private cancelAim(): void {
     this.aiming = null;
     this.cancelEl.classList.remove('show', 'hot');
@@ -292,7 +406,7 @@ export class InputController {
     const me = this.bridge?.myPosition() ?? { x: 0, y: 0 };
     const len = Math.hypot(a.dx, a.dy) || 1;
     const reach = indicatorReach(ind) || 120;
-    const frac = ind.kind === 'POINT' ? Math.min(1, len / TOUCH_FULL_DRAG_PX) : 1;
+    const frac = ind.kind === 'POINT' ? Math.min(1, len / fullDragPx()) : 1;
     return { x: me.x + (a.dx / len) * reach * frac, y: me.y + (a.dy / len) * reach * frac };
   }
 
@@ -374,6 +488,10 @@ export class InputController {
       aimX: Math.round(aim.x),
       aimY: Math.round(aim.y),
       actions: this.pending,
+      ...(() => {
+        const a = this.attackState();
+        return a.attack ? { attack: true, attackDirX: Math.round(a.dir.x * 1000) / 1000, attackDirY: Math.round(a.dir.y * 1000) / 1000 } : {};
+      })(),
     });
     this.pending = [];
   }

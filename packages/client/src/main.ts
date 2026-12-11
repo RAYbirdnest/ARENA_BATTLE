@@ -158,6 +158,13 @@ function mountMatch(transport: IMatchTransport, opts: MatchMountOptions): void {
   });
   const myJob = opts.jobOf(transport.mySlotId) ?? 'vanguard';
   setSkillNames(myJob, app.currentArt());
+  // 자동 사격 버튼은 원거리 직업만
+  document.body.classList.toggle('job-melee', JOBS[myJob].autoAttack.kind === 'MELEE_ARC');
+  activeInput.onAutoFireChange = (on) => {
+    document.querySelectorAll('[data-autofire]').forEach((el) => el.classList.toggle('on', on));
+    document.querySelectorAll('.txt-autofire').forEach((el) => { el.textContent = on ? 'ON' : 'OFF'; });
+  };
+  activeInput.onAutoFireChange(activeInput.autoFireOn);
   // 연습전은 상태(정비 · 전투) 알림 없이 바로 전투라 전투 중으로 시작한다
   tooltips.setCombatActive(true);
   setTxt('txt-status', opts.mode === 'PRACTICE' ? '🤖 1v1 연습전' : '⚔️ 8인 아레나');
@@ -196,6 +203,18 @@ settings.subscribe((s) => {
 });
 muteBtn?.addEventListener('click', () => settings.set({ muted: !settings.get().muted }));
 document.getElementById('btn-settings')?.addEventListener('click', () => settingsPanel.toggle());
+// 자동 사격 버튼 (원거리 · PC 칸 · 모바일 🎯)
+document.querySelectorAll('[data-autofire]').forEach((el) => {
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    activeInput?.toggleAutoFire();
+  });
+});
+setTip(document.getElementById('sk-autofire'), { title: '자동 사격', meta: 'T · 원거리 전용', body: '켜면 평타를 계속 쏴요. PC는 마우스 쪽으로, 모바일은 공격 스틱으로 마지막에 조준한 방향으로 쏴요. 끄면 누르고 있을 때만 쏴요.' });
+setTip(document.querySelector('.m-autofire'), { title: '자동 사격', meta: '원거리 전용', body: '켜면 공격 스틱으로 마지막에 조준한 방향으로 평타를 계속 쏴요.' });
+setTip(document.getElementById('mobile-attack'), { title: '평타', meta: '누른 채 돌리기', body: '누르고 있는 동안 평타가 나가요. 누른 채 끌어서 방향을 정하고, 끌지 않으면 바라보는 방향으로 나가요.' });
+document.getElementById('mobile-attack')?.setAttribute('data-tip-combat-off', '');
+
 // 로비의 ⚙️ 옵션 버튼 (로비 화면은 다시 그려지므로 문서 전체에서 받는다)
 document.addEventListener('click', (e) => {
   if (e.target instanceof Element && e.target.closest('[data-open-settings]')) settingsPanel.open();

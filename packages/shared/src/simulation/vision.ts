@@ -1,6 +1,6 @@
 import type { ArenaDef } from '../data/arenas';
 import type { JobId } from '../data/constants';
-import { SIM } from '../data/constants';
+import { COMBAT_RULES, SIM } from '../data/constants';
 import { isMeleeJob } from '../data/flare';
 import type { RingState, RingUnitState } from '../domain/ringState';
 import { isStealthed } from '../domain/statusEffects';
@@ -15,13 +15,14 @@ import { isStealthed } from '../domain/statusEffects';
 //   - 은신 중이면 안 보이고, 수풀 안의 적은 같은 수풀에 있거나 가까워야 보인다
 //   - 평타 · 스킬을 쓰면 잠깐(ATTACK_REVEAL_SEC) 상대에게 드러난다 — 안개 속에서 쏘고 숨을 수 없게
 //   - 내 조명탄 범위 안은 안개 · 석주 · 수풀 · 은신과 상관없이 보인다
+//   - 자기장(결계)이 줄어들기 시작하면 안개가 걷혀 은신이 아닌 상대는 모두 보인다
 //
 // 화면(안개 그리기 · 적 숨기기)과 시뮬레이션(봇 판단 · 자동 평타)이 같은 함수를 쓴다.
 // [TODO] 온라인 대전에서는 방장이 상대에게 보내는 스냅샷도 이 규칙으로 걸러야 위치 엿보기를 막을 수 있다.
 // =============================================================================
 
 export const VISION_RULES = {
-  CONE_HALF_ANGLE_RAD: (55 * Math.PI) / 180,
+  CONE_HALF_ANGLE_RAD: (45 * Math.PI) / 180,
   /** 석주 가장자리 너머가 살짝 보이도록 석주 반지름을 줄여서 판정 */
   PILLAR_SHRINK_PX: 3,
   /** 평타 · 스킬을 쓰면 상대에게 드러나는 시간 */
@@ -36,8 +37,9 @@ export interface VisionProfile {
 }
 
 export const VISION_PROFILES: Record<'MELEE' | 'RANGED', VisionProfile> = {
-  MELEE: { nearPx: 175, coneRangePx: 480 },
-  RANGED: { nearPx: 120, coneRangePx: 560 },
+  // 결계 반지름 470 기준. 전체적으로 좁혀서 시야 싸움이 생기게 (근접은 주변, 원거리는 멀리)
+  MELEE: { nearPx: 140, coneRangePx: 360 },
+  RANGED: { nearPx: 100, coneRangePx: 430 },
 };
 
 export function visionProfileFor(jobId: JobId): VisionProfile {
@@ -142,9 +144,17 @@ export function revealZonesOf(state: RingState, slot: number): RevealZone[] {
   return (state.flares ?? []).filter((f) => f.ownerSlot === slot);
 }
 
-/** 시뮬레이션 안에서 viewer가 target을 보는가 (봇 · 자동 평타) */
+/** 자기장(결계 축소)이 시작돼 안개가 걷혔는가 */
+export function fogLiftedAt(tick: number): boolean {
+  return tick / SIM.TICK_RATE >= COMBAT_RULES.BARRIER_SHRINK_START_SEC;
+}
+
+/** 시뮬레이션 안에서 viewer가 target을 보는가 (봇) */
 export function unitCanSee(arena: ArenaDef, state: RingState, viewer: RingUnitState, target: RingUnitState): boolean {
   const now = state.tick / SIM.TICK_RATE;
+  if (fogLiftedAt(state.tick)) {
+    return !isStealthed(target.status) || inRevealZone(revealZonesOf(state, viewer.slotId), target.x, target.y, SIM.UNIT_RADIUS_PX);
+  }
   return canSeeUnit(arena, viewerOf(viewer), {
     x: target.x, y: target.y,
     stealthed: isStealthed(target.status),

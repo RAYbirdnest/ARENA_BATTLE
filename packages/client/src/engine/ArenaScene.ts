@@ -17,7 +17,7 @@ import { STATUS_FLAG } from '@augmentia/shared/domain/statusEffects';
 import { IMatchTransport, MatchEvent, RingAssignment, Unsubscribe } from '@augmentia/shared/protocol/transport';
 import { MatchPublicState } from '@augmentia/shared/simulation/matchDirector';
 import { InputController } from '../input/InputController';
-import { canSeePoint, canSeeUnit, RevealZone, Viewer, visionPolygon, visionProfileFor } from '@augmentia/shared/simulation/vision';
+import { canSeePoint, canSeeUnit, fogLiftedAt, inRevealZone, RevealZone, Viewer, visionPolygon, visionProfileFor } from '@augmentia/shared/simulation/vision';
 import { cameraTaus, settings, zoomFactor } from '../settings';
 import { hexToInt, JOB_PALETTES } from './rendering/AssetManifest';
 
@@ -102,6 +102,8 @@ export class ArenaScene extends Phaser.Scene {
   private fogOn = false;
   /** 적을 마지막으로 본 곳 (안개에 흐린 표시) */
   private lastSeenEnemy: { x: number; y: number; at: number } | null = null;
+  /** 이번 라운드에 '자기장 시작 · 안개 걷힘' 알림을 띄웠나 */
+  private fogLiftAnnounced = false;
 
   constructor() {
     super('arena');
@@ -263,6 +265,7 @@ export class ArenaScene extends Phaser.Scene {
       this.drawFog();
       this.drawLastSeen(time);
       if (!this.drawIndicator(snap)) this.drawAim();
+      this.drawAttackAim(snap);
     } else {
       this.fogOn = false;
       this.fogRT.setVisible(false);
@@ -375,7 +378,10 @@ export class ArenaScene extends Phaser.Scene {
     const cu = this.curr?.u[slot];
     if (!cu) return false;
     const u = readCompactUnit(cu);
-    if (!this.fogOn) return (u.flags & STATUS_FLAG.STEALTH) === 0;
+    if (!this.fogOn) {
+      // 안개가 없을 때(자기장 이후 · 라운드 끝)도 은신은 숨는다 — 내 조명탄 안이면 보임
+      return (u.flags & STATUS_FLAG.STEALTH) === 0 || inRevealZone(this.myRevealZones(), u.x, u.y, SIM.UNIT_RADIUS_PX);
+    }
     const v = this.myViewer();
     if (!v) return false;
     return canSeeUnit(this.arena, v, { x: u.x, y: u.y, stealthed: (u.flags & STATUS_FLAG.STEALTH) !== 0, revealed: u.revealed },
@@ -409,7 +415,15 @@ export class ArenaScene extends Phaser.Scene {
     const me = this.unitPos(this.mySlot);
     const cu = this.curr?.u[this.mySlot];
     const alive = cu ? readCompactUnit(cu).hp > 0 : false;
-    this.fogOn = !!me && alive && (this.curr?.r ?? 0) < 0;
+    const lifted = fogLiftedAt(this.curr?.t ?? 0);
+    this.fogOn = !!me && alive && (this.curr?.r ?? 0) < 0 && !lifted;
+    // 자기장이 줄어들기 시작하면 안개가 걷힌다 — 한 번 알림
+    if (lifted && (this.curr?.r ?? 0) < 0 && !this.fogLiftAnnounced) {
+      this.fogLiftAnnounced = true;
+      this.showBanner('🔥 자기장이 줄어들어요', '#ff9f43', '안개가 걷혀 서로가 모두 보여요', 1600);
+    } else if (!lifted) {
+      this.fogLiftAnnounced = false;
+    }
     if (!me || !cu) return;
     if (this.mouseMode) {
       const p = this.input.activePointer;
@@ -475,6 +489,35 @@ export class ArenaScene extends Phaser.Scene {
       g.strokePath();
     }
     g.fillStyle(ENEMY_COLOR, a).fillCircle(ls.x, ls.y, 2.5);
+  }
+
+  /** 평타를 누르고(자동 사격 포함) 있으면 평타 방향 · 사거리를 그린다 (근접은 부채꼴, 원거리는 직선) */
+  private drawAttackAim(snap: CompactRingSnapshot): void {
+    const pv = this.opts?.inputCtrl.attackPreview();
+    const cu = snap.u[this.mySlot];
+    const me = this.unitPos(this.mySlot);
+    if (!pv || !cu || !me) return;
+    const job = JOB_BY_CODE[readCompactUnit(cu).jobCode] ?? 'vanguard';
+    const def = JOBS[job];
+    const reach = def.baseStats.attackRange + SIM.UNIT_RADIUS_PX * 2;
+    const g = this.uiG;
+    const a = pv.dirRad;
+    if (def.autoAttack.kind === 'MELEE_ARC') {
+      const half = ((def.autoAttack.arcDeg / 2) * Math.PI) / 180;
+      g.fillStyle(0xff6b6b, 0.12);
+      g.slice(me.x, me.y, reach, a - half, a + half, false);
+      g.fillPath();
+      g.lineStyle(2, 0xff6b6b, 0.5);
+      g.beginPath();
+      g.arc(me.x, me.y, reach, a - half, a + half, false);
+      g.strokePath();
+    } else {
+      const len = reach + 60;
+      for (let d = SIM.UNIT_RADIUS_PX + 4; d < len; d += 18) {
+        const e = Math.min(len, d + 9);
+        g.lineStyle(2, 0xff6b6b, 0.5).lineBetween(me.x + Math.cos(a) * d, me.y + Math.sin(a) * d, me.x + Math.cos(a) * e, me.y + Math.sin(a) * e);
+      }
+    }
   }
 
   /** 스킬 조준 중이면 범위를 그린다 (그렸으면 true) */

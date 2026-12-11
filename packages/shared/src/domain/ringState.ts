@@ -42,10 +42,15 @@ export interface RingInput {
   /** 이동 방향 (-1 ~ 1, 정규화 전) */
   moveX: number;
   moveY: number;
-  /** 조준 지점 (월드 좌표) */
+  /** 조준 지점 (월드 좌표) — 바라보는 방향(시야) */
   aimX: number;
   aimY: number;
   actions: readonly RingAction[];
+  /** 평타를 누르고 있음 (직접 조준 · 누르는 동안 공속대로 계속) */
+  attack?: boolean;
+  /** 평타 방향 (단위 벡터). 없으면 조준 지점 쪽 */
+  attackDirX?: number;
+  attackDirY?: number;
 }
 
 export function createIdleInput(seq = 0): RingInput {

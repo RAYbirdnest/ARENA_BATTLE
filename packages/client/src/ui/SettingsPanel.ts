@@ -76,6 +76,8 @@ export class SettingsPanel {
         <section>
           <h4>🎮 조작</h4>
           ${this.choiceRow(CHOICES[2]!, s)}
+          ${this.sliderRow('aimSensitivity', '스킬 · 공격 조준 감도 (모바일)', '높을수록 조금만 끌어도 멀리 조준돼요', s.aimSensitivity)}
+          ${this.sliderRow('joystickSensitivity', '이동 조이스틱 감도 (모바일)', '높을수록 조금만 밀어도 최고 속도로 움직여요', s.joystickSensitivity)}
         </section>
 
         <section>
@@ -99,6 +101,14 @@ export class SettingsPanel {
       </div>`;
   }
 
+  private sliderRow(key: 'aimSensitivity' | 'joystickSensitivity', label: string, hint: string, v: number): string {
+    return `
+      <label class="set-row">
+        <span>${label} <em data-sens-val="${key}">${v.toFixed(1)}</em><small>${hint}</small></span>
+        <input type="range" min="0.5" max="2" step="0.1" value="${v}" data-sens="${key}" />
+      </label>`;
+  }
+
   private toggleRow(t: (typeof TOGGLES)[number], s: GameSettings): string {
     return `<label class="set-row set-toggle"><span>${t.label}</span><input type="checkbox" data-toggle="${t.key}" ${s[t.key] ? 'checked' : ''} /></label>`;
   }
@@ -117,6 +127,14 @@ export class SettingsPanel {
       if (label) label.textContent = `${vol.value}%`;
       const mute = this.root.querySelector<HTMLInputElement>('[data-toggle="muted"]');
       if (mute) mute.checked = settings.get().muted;
+    });
+    this.root.querySelectorAll<HTMLInputElement>('[data-sens]').forEach((el) => {
+      el.addEventListener('input', () => {
+        const key = el.dataset.sens as 'aimSensitivity' | 'joystickSensitivity';
+        settings.set({ [key]: Number(el.value) } as Partial<GameSettings>);
+        const label = this.root.querySelector(`[data-sens-val="${key}"]`);
+        if (label) label.textContent = Number(el.value).toFixed(1);
+      });
     });
     this.root.querySelectorAll<HTMLInputElement>('[data-toggle]').forEach((el) => {
       el.addEventListener('change', () => settings.set({ [el.dataset.toggle as string]: el.checked } as Partial<GameSettings>));

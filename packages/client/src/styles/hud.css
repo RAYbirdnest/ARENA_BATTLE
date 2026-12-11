@@ -92,7 +92,8 @@ body.input-touch #mobile-controls {
 
 #mobile-buttons {
   position: fixed;
-  right: max(18px, env(safe-area-inset-right));
+  /* 오른쪽 아래 공격 스틱 왼쪽에 스킬 버튼 */
+  right: calc(max(18px, env(safe-area-inset-right)) + 100px);
   bottom: max(18px, env(safe-area-inset-bottom));
   display: grid;
   grid-template-columns: repeat(3, 56px);
@@ -198,4 +199,63 @@ body:not(.in-match) #ring-banner { display: none; }
 #aim-cancel.hot {
   background: rgba(255, 71, 87, 0.9);
   border-color: #fff;
+}
+
+/* ---------------------------------------------------------------- 평타: 공격 스틱(모바일) · 자동 사격 */
+#mobile-attack-wrap {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 10;
+}
+#mobile-attack {
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: rgba(255, 71, 87, 0.22);
+  border: 2px solid rgba(255, 107, 107, 0.75);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+#mobile-attack-knob {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: rgba(255, 71, 87, 0.85);
+  color: #fff;
+  font-weight: 800;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.m-autofire {
+  width: 48px;
+  height: 48px;
+  font-size: 16px;
+}
+[data-autofire].on {
+  border-color: #ffd86b;
+  box-shadow: 0 0 10px rgba(255, 216, 107, 0.6);
+}
+[data-autofire].on .txt-autofire {
+  color: #ffd86b;
+}
+.autofire-box {
+  cursor: pointer;
+}
+/* 자동 사격은 원거리 직업만 */
+body.job-melee [data-autofire] {
+  display: none !important;
+}
+body:not(.in-match) #mobile-attack-wrap,
+body:not(.input-touch) #mobile-attack-wrap {
+  display: none;
 }

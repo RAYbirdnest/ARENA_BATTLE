@@ -18,6 +18,10 @@ export interface GameSettings {
   showDamageNumbers: boolean;
   /** 스킬 · 아이템 설명 툴팁 */
   showTooltips: boolean;
+  /** 모바일 스킬 · 공격 조준 감도 (높을수록 조금만 끌어도 멀리 · 방향이 빨리 잡힘) 0.5~2 */
+  aimSensitivity: number;
+  /** 모바일 이동 조이스틱 감도 (높을수록 조금만 밀어도 최고 속도) 0.5~2 */
+  joystickSensitivity: number;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -29,6 +33,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   castMode: 'release',
   showDamageNumbers: true,
   showTooltips: true,
+  aimSensitivity: 1,
+  joystickSensitivity: 1,
 };
 
 const KEY = 'augmentia.settings.v1';

@@ -17,6 +17,13 @@ const move = (mx: number, my: number, actions: RingInput['actions'] = []): RingI
   seq: ++seq, moveX: mx, moveY: my, aimX: 0, aimY: 0, actions,
 });
 
+/** 평타를 누른 채 (tx, ty) 쪽으로 조준 (평타는 직접 조준) */
+function attackAt(sim: RingSimulator, slot: number, tx: number, ty: number): void {
+  const u = sim.state.units[slot]!;
+  const len = Math.hypot(tx - u.x, ty - u.y) || 1;
+  sim.setInput(slot, { seq: ++seq, moveX: 0, moveY: 0, aimX: tx, aimY: ty, actions: [], attack: true, attackDirX: (tx - u.x) / len, attackDirY: (ty - u.y) / len });
+}
+
 /** 서로를 향해 걷는 간단한 입력 */
 function chase(sim: RingSimulator) {
   const [a, b] = sim.state.slots;
@@ -67,6 +74,8 @@ describe('평타', () => {
     const a = sim.state.units[0]!;
     const b = sim.state.units[1]!;
     a.x = -20; a.y = -200; b.x = 40; b.y = -200;
+    attackAt(sim, 0, b.x, b.y);
+    attackAt(sim, 1, a.x, a.y);
     sim.step(); // a, b 서로 선딜 시작
     expect(a.windup?.kind).toBe('AUTO');
     b.x = 160; // 선딜 도중 멀리 이동
@@ -76,26 +85,31 @@ describe('평타', () => {
     expect(b.hp).toBe(hpBefore);
   });
 
-  it('원거리 유도는 0.14초 · 22° 안에서만 꺾이고 이후 직선', () => {
+  it('평타는 누르고 있을 때만, 조준한 방향으로 곧게 나간다 (대상을 따라가지 않음)', () => {
     const sim = new RingSimulator({ ringId: 't', round: 1, seed: 3, arenaId: 'sanctuary_courtyard', participants: [p(0, 'ranger'), p(1, 'vanguard')] });
     const shooter = sim.state.units[0]!;
     const target = sim.state.units[1]!;
     shooter.x = -200; shooter.y = 0; target.x = 100; target.y = 0;
+    // 누르지 않으면 사거리 안이어도 쏘지 않는다
+    seconds(sim, 0.5);
+    expect(sim.state.projectiles).toHaveLength(0);
+    attackAt(sim, 0, 100, 0);
     for (let i = 0; i < 4 && sim.state.projectiles.length === 0; i++) sim.step();
     const proj = sim.state.projectiles[0]!;
     expect(proj).toBeDefined();
-    // 대상이 옆으로 크게 이동 → 유도가 따라가려 하지만 한도 안에서만
+    expect(proj.homingActive).toBe(false);
+    // 대상이 옆으로 비켜도 방향은 그대로
     target.y = 200;
     seconds(sim, 0.3);
-    expect(proj.homingTurnedRad).toBeLessThanOrEqual(COMBAT_RULES.HOMING_MAX_TOTAL_TURN_RAD + 1e-9);
-    expect(proj.homingActive).toBe(false);
+    expect(Math.abs(proj.dirRad)).toBeLessThan(1e-9);
   });
 
-  it('평타 직후 이속 감소: 근접 15% / 원거리 42%', () => {
+  it('평타 직후 이속 감소 (원거리)', () => {
     const sim = new RingSimulator({ ringId: 't', round: 1, seed: 3, arenaId: 'sanctuary_courtyard', participants: [p(0, 'ranger'), p(1, 'vanguard')] });
     const r = sim.state.units[0]!;
     r.x = -150; r.y = 0;
     sim.state.units[1]!.x = 100;
+    attackAt(sim, 0, 100, 0);
     for (let i = 0; i < 6 && r.postAttackSlowSec === 0; i++) sim.step();
     expect(r.postAttackSlowPct).toBe(COMBAT_RULES.AUTO_ATTACK_SLOW_RANGED_PCT);
   });
@@ -107,7 +121,9 @@ describe('대쉬', () => {
     const ranger = sim.state.units[0]!;
     const v = sim.state.units[1]!;
     ranger.x = -200; ranger.y = 0; v.x = 110; v.y = 0;
+    attackAt(sim, 0, v.x, v.y);
     for (let i = 0; i < 6 && sim.state.projectiles.length === 0; i++) sim.step();
+    sim.setInput(0, move(0, 0)); // 한 발만
     const proj = sim.state.projectiles[0]!;
     // 투사체가 거의 도착했을 때(약 2.7틱 전) 적 방향으로 돌파 스텝
     const near = (proj.speedPx / SIM.TICK_RATE) * 2.7;
@@ -182,7 +198,7 @@ describe('결계 환경', () => {
     const c = sim.state.hazard.crystals[0]!;
     v.x = c.x - 40; v.y = c.y;
     v.cooldowns.Q = 5;
-    seconds(sim, 4, (s) => { s.state.units[1]!.x = 250; s.state.units[1]!.y = 0; });
+    seconds(sim, 4, (s) => { s.state.units[1]!.x = 250; s.state.units[1]!.y = 0; attackAt(s, 0, c.x, c.y); });
     expect(sim.state.hazard.crystals.find((x) => x.id === c.id)).toBeUndefined();
     expect(v.counters.goldEarned).toBe(100);
   });

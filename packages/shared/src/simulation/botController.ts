@@ -30,12 +30,39 @@ const LOW_HP_ART = 0.4;
 /** 시야에서 놓친 상대의 마지막 위치를 기억하는 시간 */
 const MEMORY_SEC = 4;
 
+type BotAttack = Pick<RingInput, 'attack' | 'attackDirX' | 'attackDirY'>;
+
+function attackToward(me: RingUnitState, x: number, y: number): BotAttack {
+  const n = normalize(x - me.x, y - me.y);
+  return { attack: true, attackDirX: n.x, attackDirY: n.y };
+}
+
+/** 봇의 원거리 평타 조준: 상대가 지금 이동 입력대로 계속 간다고 보고 만나는 지점 (최대 1초 앞) */
+function botLead(me: RingUnitState, t: RingUnitState, speed: number): { x: number; y: number } {
+  const len = Math.hypot(t.input.moveX, t.input.moveY);
+  if (len < 0.01 || t.dash || t.displacement) return { x: t.x, y: t.y };
+  const v = (t.stats.moveSpd * Math.min(1, len)) / len;
+  const vx = t.input.moveX * v;
+  const vy = t.input.moveY * v;
+  const dx = t.x - me.x;
+  const dy = t.y - me.y;
+  const a = vx * vx + vy * vy - speed * speed;
+  const b = 2 * (dx * vx + dy * vy);
+  const c = dx * dx + dy * dy;
+  const disc = b * b - 4 * a * c;
+  if (a >= 0 || disc < 0) return { x: t.x, y: t.y };
+  const tau = Math.min(1, Math.max(0, (-b - Math.sqrt(disc)) / (2 * a)));
+  return { x: t.x + vx * tau, y: t.y + vy * tau };
+}
+
 export class BotBrain {
   private seq = 0;
   private rng: RngState;
   private strafeSign = 1;
   private last: RingInput;
   private lastSeen: { x: number; y: number; tick: number } | null = null;
+  /** 평타로 노리는 중인 상대 · 조준 오차 (생각하지 않는 틱에도 방향을 매 틱 다시 맞춘다) */
+  private attackAim: { errX: number; errY: number } | null = null;
 
   constructor(readonly slotId: number, seed: number, readonly difficulty: BotDifficulty = 'NORMAL') {
     this.rng = createRng(seed ^ (slotId * 0x9e3779b1));
@@ -50,13 +77,24 @@ export class BotBrain {
     const p = PROFILE[this.difficulty];
     if (!me?.alive || !opp) return this.emit(0, 0, 0, 0, []);
     if (state.tick % p.thinkEveryTicks !== this.slotId % p.thinkEveryTicks) {
-      return this.emit(this.last.moveX, this.last.moveY, this.last.aimX, this.last.aimY, []);
+      // 생각하지 않는 틱: 이동은 그대로, 상대를 쏘는 중이면 방향만 지금 위치(예측 포함)로 다시 맞춘다
+      const keep: BotAttack = this.attackAim && opp.alive
+        ? attackToward(me, ...this.aimAt(me, opp))
+        : { attack: this.last.attack, attackDirX: this.last.attackDirX, attackDirY: this.last.attackDirY };
+      return this.emit(this.last.moveX, this.last.moveY, this.last.aimX, this.last.aimY, [], keep);
     }
     return this.think(state, me, opp);
   }
 
-  private emit(moveX: number, moveY: number, aimX: number, aimY: number, actions: RingAction[]): RingInput {
-    this.last = { seq: ++this.seq, moveX, moveY, aimX, aimY, actions };
+  /** 평타 조준 지점: 원거리는 움직임을 내다보고, 생각할 때 정한 오차를 더한다 */
+  private aimAt(me: RingUnitState, opp: RingUnitState): [number, number] {
+    const aa = JOBS[me.jobId].autoAttack;
+    const t = aa.kind === 'PROJECTILE' ? botLead(me, opp, aa.projectileSpeedPx) : { x: opp.x, y: opp.y };
+    return [t.x + (this.attackAim?.errX ?? 0), t.y + (this.attackAim?.errY ?? 0)];
+  }
+
+  private emit(moveX: number, moveY: number, aimX: number, aimY: number, actions: RingAction[], atk: BotAttack = { attack: false }): RingInput {
+    this.last = { seq: ++this.seq, moveX, moveY, aimX, aimY, actions, ...atk };
     return this.last;
   }
 
@@ -161,6 +199,16 @@ export class BotBrain {
       }
     }
 
-    return this.emit(mv.x, mv.y, aimX, aimY, actions);
+    // 평타: 사람처럼 직접 조준 — 보이는 상대가 사거리 안이면 쏜다(원거리는 움직임을 내다봄), 상대가 안 보이면 가까운 마나의 샘
+    const reach = me.stats.attackRange + SIM.UNIT_RADIUS_PX * 2;
+    let atk: BotAttack = { attack: false };
+    this.attackAim = null;
+    if (visible && d <= reach + 10) {
+      this.attackAim = { errX: (nextFloat(this.rng) - 0.5) * p.aimErrorPx, errY: (nextFloat(this.rng) - 0.5) * p.aimErrorPx };
+      atk = attackToward(me, ...this.aimAt(me, opp));
+    } else if (!visible && crystal && crystal.d <= reach) {
+      atk = attackToward(me, crystal.x, crystal.y);
+    }
+    return this.emit(mv.x, mv.y, aimX, aimY, actions, atk);
   }
 }

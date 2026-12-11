@@ -3,6 +3,7 @@ import { ARENAS } from '../src/data/arenas';
 import { FLARE_SPECS } from '../src/data/flare';
 import { RingSimulator } from '../src/simulation/ringSimulator';
 import { canSeePoint, canSeeUnit, unitCanSee, Viewer, VISION_PROFILES, visionPolygon } from '../src/simulation/vision';
+import { COMBAT_RULES, SIM } from '../src/data/constants';
 
 const open = ARENAS.rift_observatory;
 const court = ARENAS.sanctuary_courtyard;
@@ -82,6 +83,21 @@ describe('조명탄', () => {
     v.x = -350; v.y = -330;
     expect(unitCanSee(open, sim.state, r, v)).toBe(false);
     sim.state.flares = [{ id: 1, ownerSlot: 0, x: -350, y: -330, radiusPx: 100, remainingSec: 3 }];
+    expect(unitCanSee(open, sim.state, r, v)).toBe(true);
+  });
+});
+
+describe('자기장', () => {
+  it('결계가 줄어들기 시작하면 시야와 상관없이 보인다', () => {
+    const part = (slot: number, jobId: 'ranger' | 'vanguard') =>
+      ({ slotId: slot, jobId, artId: 'blink', isBot: false, engravings: [], armory: [], mythicRelic: null, scrolls: [] }) as never;
+    const sim = new RingSimulator({ ringId: 't', round: 1, seed: 1, arenaId: 'rift_observatory', participants: [part(0, 'ranger'), part(1, 'vanguard')] });
+    const r = sim.state.units[0]!;
+    const v = sim.state.units[1]!;
+    r.x = 0; r.y = -330; r.lookRad = 0;
+    v.x = -350; v.y = -330; // 등 뒤 멀리
+    expect(unitCanSee(open, sim.state, r, v)).toBe(false);
+    sim.state.tick = COMBAT_RULES.BARRIER_SHRINK_START_SEC * SIM.TICK_RATE;
     expect(unitCanSee(open, sim.state, r, v)).toBe(true);
   });
 });
