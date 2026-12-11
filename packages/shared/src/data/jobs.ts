@@ -178,7 +178,7 @@ export const JOBS: Record<JobId, JobDef> = {
     baseStats: {
       maxHp: 1000, ad: 24, ap: 98, armor: 22, mr: 30, // 930/86 → 1000/98: 원거리 승률 33% → 44% (2026-12 조정)
       atkSpd: 0.85,                                  // [초안]
-      moveSpd: 156,
+      moveSpd: 150,
       attackRange: 300,                              // [초안]
       primaryAdaptive: 'AP',
     },
@@ -198,13 +198,13 @@ export const JOBS: Record<JobId, JobDef> = {
     baseStats: {
       maxHp: 1000, ad: 90, ap: 0, armor: 24, mr: 22, // 930/78 → 1000/90: 승률 22% → 41% (2026-12 조정)
       atkSpd: 1.1,                                  // 1.0 → 1.1
-      moveSpd: 160,
+      moveSpd: 154,
       attackRange: 330,                             // [초안]
       primaryAdaptive: 'AD',
     },
     dash: RANGED_DASH,
     autoAttack: {
-      kind: 'PROJECTILE', windupSec: 0.08, projectileSpeedPx: 600, projectileRadiusPx: 7, homingTurnRadPerSec: 1.4,
+      kind: 'PROJECTILE', windupSec: 0.08, projectileSpeedPx: 520, projectileRadiusPx: 7, homingTurnRadPerSec: 1.4,
       damageType: 'PHYSICAL', baseDamage: 0, adRatio: 1.0, apRatio: 0,
     },
   },
@@ -217,7 +217,7 @@ export const JOBS: Record<JobId, JobDef> = {
     summary: '체력을 내주고 화력을 얻는 고위험 근접 딜러 — 맞을수록 빨라지고 흡혈로 버틴다 (도박형)',
     tags: ['MELEE', 'VAMP', 'MULTIHIT', 'EXECUTE'],
     baseStats: {
-      maxHp: 940, ad: 58, ap: 0, armor: 24, mr: 22, // [초안] 전사보다 낮은 대신 피의 광기로 보충
+      maxHp: 900, ad: 54, ap: 0, armor: 24, mr: 22, // [초안] 전사보다 낮은 대신 피의 광기로 보충
       atkSpd: 0.95,                                  // [초안]
       moveSpd: 170,
       attackRange: 60,
@@ -237,7 +237,7 @@ export const JOBS: Record<JobId, JobDef> = {
     baseStats: {
       maxHp: 850, ad: 20, ap: 66, armor: 16, mr: 28, // 760/56 → 850/66: 승률 35% → 48% (2026-12 조정)
       atkSpd: 0.75,                                  // [초안]
-      moveSpd: 154,
+      moveSpd: 148,
       attackRange: 290,                              // [초안]
       primaryAdaptive: 'AP',
     },
